@@ -278,5 +278,51 @@ export default {
     '✨ This club is now listed in the system. You can assign verified representatives to it anytime using `➕ Add Club Admin`.',
   'owner.all_officers_title': '👥 *Registered Clubs & Verified Representatives:*',
   'owner.no_clubs': '⚠️ No registered clubs found in database.',
+
+  // Date & Time Picker
+  'dp.today_btn': ({ date }) => `Today (${date})`,
+  'dp.tomorrow_btn': ({ date }) => `Tomorrow (${date})`,
+  'dp.pick_another_date_btn': '📅 Pick another date',
+  'dp.type_instead_btn': '⌨️ Type it instead',
+  'dp.back_quick_pick_btn': '🔙 Quick pick',
+  'dp.end_of_day_btn': '🌙 End of day (11:59 PM)',
+  'dp.other_hours_btn': '🌙 Other hours (12 AM – 5 AM)',
+  'dp.daytime_hours_btn': '☀️ Daytime hours (6 AM – 11 PM)',
+  'dp.change_date_btn': '🔙 Change date',
+  'dp.exact_minute_btn': '⌨️ Exact minute',
+  'dp.change_hour_btn': '🔙 Change hour',
+  'dp.dur_1h_btn': '⏱️ +1 hour',
+  'dp.dur_2h_btn': '⏱️ +2 hours',
+  'dp.dur_3h_btn': '⏱️ +3 hours',
+  'dp.dur_eod_btn': '🌙 Until end of day',
+  'dp.dur_pick_btn': '📅 Pick end time',
+  'dp.dur_skip_btn': '⏭️ Skip',
+  'dp.prompt_pick_start_date':
+    '📅 *Step 4 of 5: Event Start Date*\n\n' +
+    'Choose a date below or tap *📅 Pick another date*:',
+  'dp.prompt_pick_end_date': ({ startConfirm }) =>
+    `🏁 *Event End Date (Optional)*\nStart: _${startConfirm}_\n\nChoose an end date below:`,
+  'dp.prompt_pick_calendar': ({ targetLabel }) =>
+    `📅 *${targetLabel} — Select Date*\nTap a day on the calendar (Addis Ababa time):`,
+  'dp.prompt_pick_hour': ({ dateLabel, targetLabel }) =>
+    `⏰ *${targetLabel} — Pick Hour*\nDate: *${dateLabel}*\n\nSelect an hour (Addis Ababa time):`,
+  'dp.prompt_pick_minute': ({ dateLabel, hourLabel, targetLabel }) =>
+    `⏱️ *${targetLabel} — Pick Minute*\nDate: *${dateLabel}* · Hour: *${hourLabel}*\n\nSelect minutes or tap *Exact minute*:`,
+  'dp.prompt_exact_minute': ({ dateLabel, hourLabel }) =>
+    `⌨️ *Enter Exact Minute (0–59)*\nDate: *${dateLabel}* · Hour: *${hourLabel}*\n\nType a whole number between \`0\` and \`59\` (e.g. \`10\`, \`25\`, \`45\`):`,
+  'dp.exact_minute_invalid':
+    '❌ Please enter a whole number between `0` and `59` (e.g. `10`, `25`, `45`):',
+  'dp.prompt_pick_end': ({ startConfirm }) =>
+    `✅ *Start Time:* ${startConfirm}\n\n🏁 *Event End Time (Optional)*\nHow long will this event run?`,
+  'dp.confirmed_start': ({ confirm }) => `✅ *Start Time:* ${confirm}`,
+  'dp.confirmed_end': ({ confirm }) => `✅ *End Time:* ${confirm}`,
+  'dp.past_date_alert': '⏳ That date has already passed.',
+  'dp.past_hour_alert': '⏳ That hour has already passed today.',
+  'dp.min_month_alert': '📅 Cannot navigate before the current month.',
+  'dp.expired': '⏳ This picker has expired, please start again.',
+  'dp.end_before_start': ({ startConfirm }) =>
+    `❌ End time must be after the start time (${startConfirm}). Please pick a later time.`,
+  'dp.target_start': 'Event Start',
+  'dp.target_end': 'Event End',
 };
 

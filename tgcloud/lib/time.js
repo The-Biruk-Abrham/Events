@@ -4,13 +4,13 @@
 
 export const ADDIS_OFFSET_SECONDS = 3 * 3600; // +03:00 is exactly 10,800 seconds
 
-const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
-const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MONTHS = [
+export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+export const DAYS_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+export const MONTHS = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
 ];
-const MONTHS_SHORT = [
+export const MONTHS_SHORT = [
   'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
   'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
 ];
@@ -120,6 +120,14 @@ export function formatWeekDayHeader(unixSec) {
 }
 
 /**
+ * Converts Addis Ababa local calendar components (+03:00) into unix seconds.
+ */
+export function addisToUnixSec(year, month, date, hours = 0, minutes = 0) {
+  const utcMs = Date.UTC(year, month - 1, date, hours, minutes, 0);
+  return Math.floor(utcMs / 1000) - ADDIS_OFFSET_SECONDS;
+}
+
+/**
  * Checks number of days in a given Gregorian month (handles leap years).
  */
 export function getDaysInMonth(year, month) {
@@ -168,9 +176,7 @@ export function parseEventDateTimeInput(inputStr) {
     throw new Error(`Invalid minute (${minute}): must be between 00 and 59.`);
   }
 
-  const utcMs = Date.UTC(year, month - 1, day, hour, minute, 0);
-  const unixSec = Math.floor(utcMs / 1000) - ADDIS_OFFSET_SECONDS;
-  return unixSec;
+  return addisToUnixSec(year, month, day, hour, minute);
 }
 
 /**

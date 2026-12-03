@@ -66,14 +66,124 @@ import {
   processCustomClubInput,
   processCustomCategoryInput,
   processDateTimeInput,
+  processExactMinuteInput,
+  finalizePickedDateTime,
+  applyEndDuration,
   processLocationInput,
 } from './state_machine.js';
+import {
+  generatePickerNonce,
+  parseDateStr,
+  parseMonthStr,
+  formatShortDateLabel,
+  formatHour12,
+  formatPickerConfirmation,
+  buildQuickPickKeyboard,
+  buildCalendarKeyboard,
+  buildHourKeyboard,
+  buildMinuteKeyboard,
+  buildEndTimeKeyboard,
+  validatePickerSession,
+} from './datepicker.js';
 import {
   broadcastEventToChannel,
   updateChannelMessageInPlace,
 } from './broadcast.js';
 import { runSeed } from './seed.js';
-import { nowSec, formatPreviewDateTime, parseEventDateTimeInput } from './time.js';
+import {
+  nowSec,
+  formatPreviewDateTime,
+  parseEventDateTimeInput,
+  addisToUnixSec,
+  getAddisComponents,
+} from './time.js';
+
+/**
+ * Opens or re-opens the inline date & time picker for start or end datetime.
+ */
+async function openDatePicker(userId, draft, { target = 'start', editQuery = null, chatId = null } = {}) {
+  const nonce = generatePickerNonce();
+  const updatedDraft = {
+    ...draft,
+    picker_target: target,
+    picker_nonce: nonce,
+  };
+  delete updatedDraft.picker_date;
+  delete updatedDraft.picker_hour;
+
+  await setSession(userId, SUBMISSION_STATES.PICK_DATE, updatedDraft);
+  const kb = buildQuickPickKeyboard({ nonce });
+  const prompt = target === 'end'
+    ? t('dp.prompt_pick_end_date', 'en', {
+      startConfirm: safeEscape(formatPickerConfirmation(draft.start_datetime)),
+    })
+    : t('dp.prompt_pick_start_date', 'en');
+
+  if (editQuery) {
+    await safeEditQueryMessage(editQuery, prompt, kb);
+  } else if (chatId) {
+    await api.sendMessage({ chat_id: chatId, text: prompt, parse_mode: 'Markdown', reply_markup: kb });
+  }
+}
+
+/**
+ * Transitions session and UI after a date/time or end duration is finalized.
+ */
+async function handleFinalizedDateTime(userId, res, originalDraft, { editQuery = null, chatId = null } = {}) {
+  if (res.error === 'end_before_start') {
+    const errText = t('dp.end_before_start', 'en', {
+      startConfirm: safeEscape(formatPickerConfirmation(originalDraft.start_datetime)),
+    });
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, errText);
+    } else if (chatId) {
+      await api.sendMessage({ chat_id: chatId, text: errText, parse_mode: 'Markdown' });
+    }
+    await openDatePicker(userId, originalDraft, { target: 'end', chatId });
+    return;
+  }
+
+  if (res.nextState === SUBMISSION_STATES.PICK_END) {
+    const nonce = generatePickerNonce();
+    const endDraft = { ...res.draft, picker_nonce: nonce };
+    await setSession(userId, SUBMISSION_STATES.PICK_END, endDraft);
+    const startConfirm = formatPickerConfirmation(endDraft.start_datetime);
+    const kb = buildEndTimeKeyboard({ startUnixSec: endDraft.start_datetime, nonce });
+    const prompt = t('dp.prompt_pick_end', 'en', { startConfirm: safeEscape(startConfirm) });
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, prompt, kb);
+    } else if (chatId) {
+      await api.sendMessage({ chat_id: chatId, text: prompt, parse_mode: 'Markdown', reply_markup: kb });
+    }
+    return;
+  }
+
+  await setSession(userId, res.nextState, res.draft);
+
+  if (res.nextState === SUBMISSION_STATES.CONFIRM) {
+    const preview = renderSubmissionPreview(res.draft, res.draft.is_direct_publish);
+    const kb = buildSubmissionConfirmKeyboard();
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, preview, kb);
+    } else if (chatId) {
+      await api.sendMessage({ chat_id: chatId, text: preview, parse_mode: 'Markdown', reply_markup: kb });
+    }
+    return;
+  }
+
+  if (res.nextState === SUBMISSION_STATES.LOCATION) {
+    const locPrompt = t('submit.step_location_prompt', 'en');
+    const confirmPrefix = res.draft.end_datetime
+      ? `${t('dp.confirmed_end', 'en', { confirm: safeEscape(formatPickerConfirmation(res.draft.end_datetime)) })}\n\n`
+      : '';
+    const fullText = `${confirmPrefix}${locPrompt}`;
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, fullText);
+    } else if (chatId) {
+      await api.sendMessage({ chat_id: chatId, text: fullText, parse_mode: 'Markdown' });
+    }
+  }
+}
 
 /**
  * Safely edits a callback query's message (caption for media messages, text for text messages).
@@ -827,12 +937,23 @@ export async function handleMessageUpdate(message, ctx) {
         const kb = buildSubmissionConfirmKeyboard();
         await api.sendMessage({ chat_id: chatId, text: preview, parse_mode: 'Markdown', reply_markup: kb });
       } else {
-        await api.sendMessage({
-          chat_id: chatId,
-          text: t('submit.step_datetime_prompt', 'en'),
-          parse_mode: 'Markdown',
-        });
+        await openDatePicker(userId, res.draft, { target: 'start', chatId });
       }
+      return;
+    }
+
+    if (state === SUBMISSION_STATES.PICK_EXACT_MINUTE) {
+      const res = processExactMinuteInput(data, message.text);
+      if (res.error === 'invalid_minute') {
+        await api.sendMessage({ chat_id: chatId, text: t('dp.exact_minute_invalid', 'en'), parse_mode: 'Markdown' });
+        return;
+      }
+      if (res.error === 'expired') {
+        await clearSession(userId);
+        await api.sendMessage({ chat_id: chatId, text: t('dp.expired', 'en'), parse_mode: 'Markdown' });
+        return;
+      }
+      await handleFinalizedDateTime(userId, res, data, { chatId });
       return;
     }
 
@@ -1201,6 +1322,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
           categoryId: draft.category,
           customCategory: draft.custom_category,
           startDatetime: draft.start_datetime,
+          endDatetime: draft.end_datetime || null,
           location: draft.location || '',
           rawContent: draft.raw_content || {},
         });
@@ -1352,8 +1474,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         return;
       }
 
-      await setSession(userId, SUBMISSION_STATES.DATETIME, updatedDraft);
-      await safeEditQueryMessage(query, t('submit.step_datetime_prompt', 'en'));
+      await openDatePicker(userId, updatedDraft, { target: 'start', editQuery: query });
       return;
     }
 
@@ -1385,14 +1506,219 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         const kb = buildSubmissionCategoryKeyboard(cats);
         await safeEditQueryMessage(query, t('submit.step_category_prompt', 'en'), kb);
       } else if (field === 'dt') {
-        await setSession(userId, SUBMISSION_STATES.EDIT_FIELD, updatedDraft);
-        await safeEditQueryMessage(query, t('submit.step_datetime_prompt', 'en'));
+        await openDatePicker(userId, updatedDraft, { target: 'start', editQuery: query });
       } else if (field === 'loc') {
         await setSession(userId, SUBMISSION_STATES.EDIT_FIELD, updatedDraft);
         await safeEditQueryMessage(query, t('submit.step_location_prompt', 'en'));
       }
       return;
     }
+  }
+
+  // 3b. Date & Time Picker callbacks
+  if (data.startsWith('dp:')) {
+    const parts = data.split(':');
+    const action = parts[1];
+
+    if (action === 'noop') {
+      await ack();
+      return;
+    }
+    if (action === 'past') {
+      const session = await getSession(userId);
+      const isHourOrMin = session?.state === SUBMISSION_STATES.PICK_HOUR || session?.state === SUBMISSION_STATES.PICK_MINUTE;
+      await ack(t(isHourOrMin ? 'dp.past_hour_alert' : 'dp.past_date_alert', 'en'), true);
+      return;
+    }
+    if (action === 'minm') {
+      await ack(t('dp.min_month_alert', 'en'), true);
+      return;
+    }
+
+    const session = await getSession(userId);
+    const draft = session?.data || {};
+    const targetLabel = draft.picker_target === 'end' ? t('dp.target_end', 'en') : t('dp.target_start', 'en');
+
+    const failExpired = async () => {
+      await ack(t('dp.expired', 'en'), true);
+      await safeEditQueryMessage(query, t('dp.expired', 'en'));
+    };
+
+    if (action === 'qp') {
+      const nonce = parts[2] || null;
+      const v = validatePickerSession(
+        session,
+        [SUBMISSION_STATES.PICK_DATE, SUBMISSION_STATES.PICK_HOUR, SUBMISSION_STATES.PICK_MINUTE, SUBMISSION_STATES.PICK_EXACT_MINUTE],
+        [],
+        nonce
+      );
+      if (!v.valid) return await failExpired();
+      await ack();
+      await openDatePicker(userId, draft, { target: draft.picker_target || 'start', editQuery: query });
+      return;
+    }
+
+    if (action === 'cal') {
+      const nonce = parts[2] || null;
+      const v = validatePickerSession(session, [SUBMISSION_STATES.PICK_DATE], [], nonce);
+      if (!v.valid) return await failExpired();
+      await ack();
+      const nowC = getAddisComponents(nowSec());
+      const kb = buildCalendarKeyboard({ year: nowC.year, month: nowC.month, nonce: draft.picker_nonce || '' });
+      await safeEditQueryMessage(query, t('dp.prompt_pick_calendar', 'en', { targetLabel }), kb);
+      return;
+    }
+
+    if (action === 'm') {
+      const monthStr = parts[2];
+      const nonce = parts[3] || null;
+      const v = validatePickerSession(session, [SUBMISSION_STATES.PICK_DATE], [], nonce);
+      if (!v.valid) return await failExpired();
+      const parsedM = parseMonthStr(monthStr);
+      if (!parsedM) return await failExpired();
+      await ack();
+      const kb = buildCalendarKeyboard({ year: parsedM.year, month: parsedM.month, nonce: draft.picker_nonce || '' });
+      await safeEditQueryMessage(query, t('dp.prompt_pick_calendar', 'en', { targetLabel }), kb);
+      return;
+    }
+
+    if (action === 'type') {
+      const nonce = parts[2] || null;
+      const v = validatePickerSession(
+        session,
+        [SUBMISSION_STATES.PICK_DATE, SUBMISSION_STATES.PICK_HOUR, SUBMISSION_STATES.PICK_MINUTE],
+        [],
+        nonce
+      );
+      if (!v.valid) return await failExpired();
+      await ack();
+      await setSession(userId, SUBMISSION_STATES.DATETIME, draft);
+      await safeEditQueryMessage(query, t('submit.step_datetime_prompt', 'en'));
+      return;
+    }
+
+    if (action === 'eod') {
+      const nonce = parts[2] || null;
+      const v = validatePickerSession(session, [SUBMISSION_STATES.PICK_DATE, SUBMISSION_STATES.PICK_HOUR], [], nonce);
+      if (!v.valid) return await failExpired();
+      await ack();
+      const parsedD = parseDateStr(draft.picker_date) || getAddisComponents(nowSec());
+      const eodSec = addisToUnixSec(parsedD.year, parsedD.month, parsedD.date, 23, 59);
+      const res = finalizePickedDateTime(draft, eodSec);
+      await handleFinalizedDateTime(userId, res, draft, { editQuery: query });
+      return;
+    }
+
+    if (action === 'd') {
+      const dateStr = parts[2];
+      const nonce = parts[3] || null;
+      const v = validatePickerSession(session, [SUBMISSION_STATES.PICK_DATE], [], nonce);
+      if (!v.valid) return await failExpired();
+      const parsedD = parseDateStr(dateStr);
+      if (!parsedD) return await failExpired();
+      await ack();
+      const updatedDraft = { ...draft, picker_date: dateStr };
+      delete updatedDraft.picker_hour;
+      await setSession(userId, SUBMISSION_STATES.PICK_HOUR, updatedDraft);
+      const dateLabel = formatShortDateLabel(parsedD.year, parsedD.month, parsedD.date);
+      const kb = buildHourKeyboard({ dateStr, showOtherHours: false, nonce: updatedDraft.picker_nonce || '' });
+      await safeEditQueryMessage(query, t('dp.prompt_pick_hour', 'en', { dateLabel, targetLabel }), kb);
+      return;
+    }
+
+    if (action === 'oh' || action === 'bh') {
+      const nonce = parts[2] || null;
+      const v = validatePickerSession(
+        session,
+        [SUBMISSION_STATES.PICK_HOUR, SUBMISSION_STATES.PICK_MINUTE, SUBMISSION_STATES.PICK_EXACT_MINUTE],
+        ['picker_date'],
+        nonce
+      );
+      if (!v.valid) return await failExpired();
+      const parsedD = parseDateStr(draft.picker_date);
+      if (!parsedD) return await failExpired();
+      await ack();
+      await setSession(userId, SUBMISSION_STATES.PICK_HOUR, draft);
+      const dateLabel = formatShortDateLabel(parsedD.year, parsedD.month, parsedD.date);
+      const kb = buildHourKeyboard({
+        dateStr: draft.picker_date,
+        showOtherHours: action === 'oh',
+        nonce: draft.picker_nonce || '',
+      });
+      await safeEditQueryMessage(query, t('dp.prompt_pick_hour', 'en', { dateLabel, targetLabel }), kb);
+      return;
+    }
+
+    if (action === 'h') {
+      const hourStr = parts[2];
+      const nonce = parts[3] || null;
+      const v = validatePickerSession(session, [SUBMISSION_STATES.PICK_HOUR], ['picker_date'], nonce);
+      if (!v.valid) return await failExpired();
+      const hour = parseInt(hourStr, 10);
+      if (Number.isNaN(hour) || hour < 0 || hour > 23) return await failExpired();
+      const parsedD = parseDateStr(draft.picker_date);
+      if (!parsedD) return await failExpired();
+      await ack();
+      const updatedDraft = { ...draft, picker_hour: hour };
+      await setSession(userId, SUBMISSION_STATES.PICK_MINUTE, updatedDraft);
+      const dateLabel = formatShortDateLabel(parsedD.year, parsedD.month, parsedD.date);
+      const hourLabel = formatHour12(hour);
+      const kb = buildMinuteKeyboard({
+        dateStr: draft.picker_date,
+        hour,
+        nonce: updatedDraft.picker_nonce || '',
+      });
+      await safeEditQueryMessage(query, t('dp.prompt_pick_minute', 'en', { dateLabel, hourLabel, targetLabel }), kb);
+      return;
+    }
+
+    if (action === 'xm') {
+      const nonce = parts[2] || null;
+      const v = validatePickerSession(session, [SUBMISSION_STATES.PICK_MINUTE], ['picker_date', 'picker_hour'], nonce);
+      if (!v.valid) return await failExpired();
+      const parsedD = parseDateStr(draft.picker_date);
+      if (!parsedD) return await failExpired();
+      await ack();
+      await setSession(userId, SUBMISSION_STATES.PICK_EXACT_MINUTE, draft);
+      const dateLabel = formatShortDateLabel(parsedD.year, parsedD.month, parsedD.date);
+      const hourLabel = formatHour12(draft.picker_hour);
+      await safeEditQueryMessage(query, t('dp.prompt_exact_minute', 'en', { dateLabel, hourLabel }));
+      return;
+    }
+
+    if (action === 'min') {
+      const minStr = parts[2];
+      const nonce = parts[3] || null;
+      const v = validatePickerSession(session, [SUBMISSION_STATES.PICK_MINUTE], ['picker_date', 'picker_hour'], nonce);
+      if (!v.valid) return await failExpired();
+      const minute = parseInt(minStr, 10);
+      const parsedD = parseDateStr(draft.picker_date);
+      const hour = Number(draft.picker_hour);
+      if (!parsedD || Number.isNaN(minute) || minute < 0 || minute > 59) return await failExpired();
+      await ack();
+      const unixSec = addisToUnixSec(parsedD.year, parsedD.month, parsedD.date, hour, minute);
+      const res = finalizePickedDateTime(draft, unixSec);
+      await handleFinalizedDateTime(userId, res, draft, { editQuery: query });
+      return;
+    }
+
+    if (action === 'dur') {
+      const durVal = parts[2];
+      const nonce = parts[3] || null;
+      const v = validatePickerSession(session, [SUBMISSION_STATES.PICK_END], ['start_datetime'], nonce);
+      if (!v.valid) return await failExpired();
+      await ack();
+      if (durVal === 'pick') {
+        await openDatePicker(userId, draft, { target: 'end', editQuery: query });
+        return;
+      }
+      const res = applyEndDuration(draft, durVal);
+      await handleFinalizedDateTime(userId, res, draft, { editQuery: query });
+      return;
+    }
+
+    await failExpired();
+    return;
   }
 
   // 4. Admin moderation callbacks

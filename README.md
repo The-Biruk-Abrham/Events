@@ -104,6 +104,7 @@ aastu-events-serverless/
 │       ├── auth.js             # DB-backed authorization service
 │       ├── formatters.js       # Event card, channel post & admin card formatting
 │       ├── keyboards.js        # Compact inline keyboard builders (<64 bytes)
+│       ├── datepicker.js       # Inline date & time picker (quick-pick, calendar, 12h hours, minutes)
 │       ├── broadcast.js        # Channel broadcast & caption limit splitting
 │       ├── state_machine.js    # Conversational submission state transitions
 │       ├── session.js          # DB-backed user session persistence (1h TTL)
@@ -116,6 +117,7 @@ aastu-events-serverless/
 │           └── admins.js       # Admin management
 ├── tests/                      # Local tests (NEVER deployed to cloud)
 │   ├── time.test.js            # Time calculations & midnight boundaries
+│   ├── datepicker.test.js      # Inline calendar, quick-pick, 12h hours, callback limits & expiry
 │   ├── formatters.test.js      # Card & channel post formatting
 │   ├── broadcast.test.js       # 900, 1024, 1025, 4100 char limit tests
 │   ├── auth_rules.test.js      # Role & capability matrix tests

@@ -3,7 +3,13 @@
 // Free of SDK dependencies for comprehensive unit testing.
 
 import { safeEscape } from './formatters.js';
-import { formatPreviewDateTime, parseEventDateTimeInput } from './time.js';
+import {
+  formatPreviewDateTime,
+  parseEventDateTimeInput,
+  getAddisComponents,
+  addisToUnixSec,
+} from './time.js';
+import { formatPickerConfirmation, parseDateStr } from './datepicker.js';
 import { MAX_CUSTOM_NAME_LENGTH } from './config.js';
 
 export const SUBMISSION_STATES = {
@@ -14,6 +20,11 @@ export const SUBMISSION_STATES = {
   CATEGORY: 'sub:category',
   CUSTOM_CATEGORY: 'sub:custom_category',
   DATETIME: 'sub:datetime',
+  PICK_DATE: 'sub:pick_date',
+  PICK_HOUR: 'sub:pick_hour',
+  PICK_MINUTE: 'sub:pick_minute',
+  PICK_EXACT_MINUTE: 'sub:pick_exact_min',
+  PICK_END: 'sub:pick_end',
   LOCATION: 'sub:location',
   CONFIRM: 'sub:confirm',
   EDIT_FIELD: 'sub:edit_field',
@@ -188,7 +199,8 @@ export function renderSubmissionPreview(sub, isDirectPublish = false) {
     catEsc += ' _(Custom / Unlisted)_';
   }
 
-  const dtDisplay = sub.start_datetime ? formatPreviewDateTime(sub.start_datetime) : 'Not Set';
+  const dtDisplay = sub.start_datetime ? formatPickerConfirmation(sub.start_datetime) : 'Not Set';
+  const endDisplay = sub.end_datetime ? formatPickerConfirmation(sub.end_datetime) : null;
   const locationEsc = safeEscape(sub.location || 'Not Set');
 
   const raw = sub.raw_content || sub.rawContent || {};
@@ -202,9 +214,12 @@ export function renderSubmissionPreview(sub, isDirectPublish = false) {
     `🏛️ *Host Club:* ${clubEsc}`,
     `🏷️ *Category:* ${catEsc}`,
     `📅 *Date & Time:* ${safeEscape(dtDisplay)}`,
-    `📍 *Venue:* ${locationEsc}`,
-    `📷 *Media Attached:* ${mediaDisplay}`,
   ];
+  if (endDisplay) {
+    lines.push(`🏁 *End Time:* ${safeEscape(endDisplay)}`);
+  }
+  lines.push(`📍 *Venue:* ${locationEsc}`);
+  lines.push(`📷 *Media Attached:* ${mediaDisplay}`);
 
   const caption = (raw.caption || '').trim();
   if (caption) {
@@ -319,22 +334,146 @@ export function processCustomCategoryInput(draft, catNameText) {
     return { nextState: SUBMISSION_STATES.CONFIRM, draft: updatedDraft };
   }
 
-  return { nextState: SUBMISSION_STATES.DATETIME, draft: updatedDraft };
+  return { nextState: SUBMISSION_STATES.PICK_DATE, draft: updatedDraft };
 }
 
 /**
- * State transition for Datetime input.
+ * Clears transient picker fields from a draft.
+ */
+function clearPickerScratch(draft) {
+  const cleaned = { ...draft };
+  delete cleaned.picker_target;
+  delete cleaned.picker_date;
+  delete cleaned.picker_hour;
+  delete cleaned.picker_nonce;
+  return cleaned;
+}
+
+/**
+ * Finalizes a picked unix timestamp for either start_datetime or end_datetime.
+ */
+export function finalizePickedDateTime(draft, unixSec) {
+  const target = draft.picker_target === 'end' ? 'end' : 'start';
+
+  if (target === 'end') {
+    if (draft.start_datetime && unixSec <= draft.start_datetime) {
+      return { error: 'end_before_start' };
+    }
+    const updatedDraft = clearPickerScratch({
+      ...draft,
+      end_datetime: unixSec,
+    });
+    if (updatedDraft.editing_from_preview) {
+      delete updatedDraft.editing_from_preview;
+      delete updatedDraft.editing_field;
+      return { nextState: SUBMISSION_STATES.CONFIRM, draft: updatedDraft };
+    }
+    return { nextState: SUBMISSION_STATES.LOCATION, draft: updatedDraft };
+  }
+
+  const updatedDraft = clearPickerScratch({
+    ...draft,
+    start_datetime: unixSec,
+  });
+  if (updatedDraft.end_datetime && updatedDraft.end_datetime <= unixSec) {
+    updatedDraft.end_datetime = null;
+  }
+
+  if (updatedDraft.editing_from_preview) {
+    delete updatedDraft.editing_from_preview;
+    delete updatedDraft.editing_field;
+    return { nextState: SUBMISSION_STATES.CONFIRM, draft: updatedDraft };
+  }
+
+  return { nextState: SUBMISSION_STATES.PICK_END, draft: updatedDraft };
+}
+
+/**
+ * Processes typed exact minute (0-59) for PICK_EXACT_MINUTE.
+ */
+export function processExactMinuteInput(draft, minText) {
+  const clean = (minText || '').trim();
+  if (!/^\d{1,2}$/.test(clean)) {
+    return { error: 'invalid_minute' };
+  }
+  const minute = parseInt(clean, 10);
+  if (minute < 0 || minute > 59) {
+    return { error: 'invalid_minute' };
+  }
+  const parsedDate = parseDateStr(draft.picker_date);
+  const hour = Number(draft.picker_hour);
+  if (!parsedDate || Number.isNaN(hour)) {
+    return { error: 'expired' };
+  }
+  const unixSec = addisToUnixSec(parsedDate.year, parsedDate.month, parsedDate.date, hour, minute);
+  return finalizePickedDateTime(draft, unixSec);
+}
+
+/**
+ * Applies a quick duration or skip/eod selection for event end time.
+ */
+export function applyEndDuration(draft, durationKey) {
+  const updatedDraft = clearPickerScratch(draft);
+  if (durationKey === 'skip') {
+    updatedDraft.end_datetime = null;
+    return { nextState: SUBMISSION_STATES.LOCATION, draft: updatedDraft };
+  }
+  const start = Number(draft.start_datetime);
+  if (!start) {
+    return { error: 'expired' };
+  }
+  if (durationKey === 'eod') {
+    const s = getAddisComponents(start);
+    const eodSec = addisToUnixSec(s.year, s.month, s.date, 23, 59);
+    if (eodSec <= start) {
+      return { error: 'end_before_start' };
+    }
+    updatedDraft.end_datetime = eodSec;
+    return { nextState: SUBMISSION_STATES.LOCATION, draft: updatedDraft };
+  }
+  const mins = parseInt(durationKey, 10);
+  if (![60, 120, 180].includes(mins)) {
+    return { error: 'invalid_duration' };
+  }
+  updatedDraft.end_datetime = start + mins * 60;
+  return { nextState: SUBMISSION_STATES.LOCATION, draft: updatedDraft };
+}
+
+/**
+ * State transition for Datetime input (typed DD/MM/YYYY HH:MM fallback).
  */
 export function processDateTimeInput(draft, dtText) {
   try {
     const unixSec = parseEventDateTimeInput(dtText);
-    const updatedDraft = {
+    if (draft.picker_target === 'end') {
+      if (draft.start_datetime && unixSec <= draft.start_datetime) {
+        return {
+          error: `❌ End time must be after the start time (${formatPickerConfirmation(draft.start_datetime)}). Please enter a later date & time:`,
+        };
+      }
+      const updatedDraft = clearPickerScratch({
+        ...draft,
+        end_datetime: unixSec,
+      });
+      if (updatedDraft.editing_from_preview) {
+        delete updatedDraft.editing_from_preview;
+        delete updatedDraft.editing_field;
+        return { nextState: SUBMISSION_STATES.CONFIRM, draft: updatedDraft };
+      }
+      return { nextState: SUBMISSION_STATES.LOCATION, draft: updatedDraft };
+    }
+
+    const updatedDraft = clearPickerScratch({
       ...draft,
       start_datetime: unixSec,
-    };
+    });
+    if (updatedDraft.end_datetime && updatedDraft.end_datetime <= unixSec) {
+      updatedDraft.end_datetime = null;
+    }
 
     if (updatedDraft.editing_from_preview) {
       delete updatedDraft.editing_from_preview;
+      delete updatedDraft.editing_field;
       return { nextState: SUBMISSION_STATES.CONFIRM, draft: updatedDraft };
     }
 

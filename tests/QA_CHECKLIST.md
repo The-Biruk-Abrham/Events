@@ -54,15 +54,21 @@ This checklist guides manual end-to-end verification of all bot behaviors, role 
 - [ ] Category Step:
   - Select a preset category, or choose `➕ Other` and enter custom category name (<= 50 chars).
   - Verify > 50 characters is rejected with clear error.
-- [ ] Date & Time Step:
-  - Enter invalid format (e.g. `2026-09-15`): verify rejected.
-  - Enter `DD/MM/YYYY HH:MM` (e.g. `15/09/2026 14:30`): verify accepted.
+- [ ] Date & Time Step (Inline Picker):
+  - Verify Quick-pick screen shows Today, Tomorrow, the next 5 weekdays (e.g. `Sat 7 Dec`), `📅 Pick another date`, and `⌨️ Type it instead`.
+  - Tap `📅 Pick another date`: verify Monday-first calendar grid, today marked `[D]`, past days disabled with alert, and `‹` blocked on current month.
+  - Pick a date: verify Hour screen shows 12-hour labels (`6 AM` – `11 PM`) with `🌙 Other hours` and passed hours disabled for today.
+  - Pick an hour: verify Minute screen shows `:00`, `:15`, `:30`, `:45` plus `⌨️ Exact minute` (`0-59` validation).
+  - Verify fallback `⌨️ Type it instead` still accepts `DD/MM/YYYY HH:MM` and rejects invalid formats.
+- [ ] End Time Step (Optional):
+  - Verify duration buttons (`+1 hour`, `+2 hours`, `+3 hours`, `Until end of day`, `Pick end time`, `Skip`) appear after start time.
+  - Verify `Pick end time` reuses the picker and rejects end times before or equal to the start time.
 - [ ] Venue / Location Step:
   - Enter venue string (e.g. `ICT 508`).
 - [ ] Preview Screen (`STATE_CONFIRM`):
-  - Verify preview displays Title, Host Club, Category, Date/Time with explicit AM/PM confirmation (`02:30 PM (14:30 Addis Ababa time)`), Venue, Media status, and original text snippet.
+  - Verify preview displays Title, Host Club, Category, Date/Time in both 12-hour and 24-hour forms (e.g. `Mon 7 Dec 2026, 2:30 PM (14:30)`), optional End Time, Venue, Media status, and original text snippet.
   - Tap `✏️ Title`, update title, verify returns directly to Preview Screen.
-  - Tap `📅 Date & Time`, update date/time, verify returns directly to Preview Screen.
+  - Tap `📅 Date & Time`, verify inline picker reopens and returns directly to Preview Screen.
   - Tap `❌ Cancel Submission`: verify session cancelled cleanly.
 - [ ] Repeat and tap `✅ Confirm & Submit`:
   - Verify representative receives confirmation: "🎉 Event Submitted Successfully! ... submitted to admin approval queue."

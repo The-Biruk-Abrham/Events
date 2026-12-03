@@ -7,11 +7,15 @@ import {
   processCustomClubInput,
   processCustomCategoryInput,
   processDateTimeInput,
+  processExactMinuteInput,
+  finalizePickedDateTime,
+  applyEndDuration,
   processLocationInput,
   renderSubmissionPreview,
   SUBMISSION_STATES,
   UNIDENTIFIABLE_FORWARD_ERROR,
 } from '../tgcloud/lib/state_machine.js';
+import { addisToUnixSec } from '../tgcloud/lib/time.js';
 
 describe('State Machine & Submission Flows', () => {
   it('extracts raw content from photo message taking highest resolution', () => {
@@ -148,7 +152,7 @@ describe('State Machine & Submission Flows', () => {
   it('validates custom category name max 50 characters', () => {
     const shortCat = 'B'.repeat(50);
     const resValid = processCustomCategoryInput({}, shortCat);
-    assert.equal(resValid.nextState, SUBMISSION_STATES.DATETIME);
+    assert.equal(resValid.nextState, SUBMISSION_STATES.PICK_DATE);
     assert.equal(resValid.draft.custom_category, shortCat);
 
     const longCat = 'B'.repeat(51);
@@ -196,5 +200,49 @@ describe('State Machine & Submission Flows', () => {
 
     const adminPreview = renderSubmissionPreview(draft, true);
     assert.match(adminPreview, /⚡ \*This will be published immediately to the channel/);
+  });
+
+  it('finalizes picked start time into PICK_END and edits from preview back to CONFIRM', () => {
+    const startSec = addisToUnixSec(2026, 12, 7, 14, 30);
+    const res = finalizePickedDateTime({ picker_target: 'start', picker_date: '2026-12-07', picker_hour: 14 }, startSec);
+    assert.equal(res.nextState, SUBMISSION_STATES.PICK_END);
+    assert.equal(res.draft.start_datetime, startSec);
+    assert.equal(res.draft.picker_date, undefined);
+
+    const editRes = finalizePickedDateTime(
+      { picker_target: 'start', editing_from_preview: true, editing_field: 'dt' },
+      startSec
+    );
+    assert.equal(editRes.nextState, SUBMISSION_STATES.CONFIRM);
+    assert.equal(editRes.draft.editing_from_preview, undefined);
+  });
+
+  it('rejects picked or typed end time before start time', () => {
+    const startSec = addisToUnixSec(2026, 12, 7, 14, 30);
+    const earlierSec = addisToUnixSec(2026, 12, 7, 13, 0);
+
+    const resPick = finalizePickedDateTime({ picker_target: 'end', start_datetime: startSec }, earlierSec);
+    assert.equal(resPick.error, 'end_before_start');
+
+    const resTyped = processDateTimeInput({ picker_target: 'end', start_datetime: startSec }, '07/12/2026 13:00');
+    assert.match(resTyped.error, /after the start time/);
+  });
+
+  it('validates exact minute 0-59 and applies end durations', () => {
+    const draft = { picker_target: 'start', picker_date: '2026-12-07', picker_hour: 14 };
+    assert.equal(processExactMinuteInput(draft, '60').error, 'invalid_minute');
+    assert.equal(processExactMinuteInput(draft, 'abc').error, 'invalid_minute');
+
+    const ok = processExactMinuteInput(draft, '25');
+    assert.equal(ok.nextState, SUBMISSION_STATES.PICK_END);
+    assert.equal(ok.draft.start_datetime, addisToUnixSec(2026, 12, 7, 14, 25));
+
+    const dur2h = applyEndDuration(ok.draft, '120');
+    assert.equal(dur2h.nextState, SUBMISSION_STATES.LOCATION);
+    assert.equal(dur2h.draft.end_datetime, ok.draft.start_datetime + 7200);
+
+    const durSkip = applyEndDuration(ok.draft, 'skip');
+    assert.equal(durSkip.nextState, SUBMISSION_STATES.LOCATION);
+    assert.equal(durSkip.draft.end_datetime, null);
   });
 });

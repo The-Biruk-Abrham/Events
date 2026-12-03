@@ -100,7 +100,8 @@ All mutations route through `lib/services/` (`events.js`, `clubs.js`, `officers.
 - Ethiopia observes East Africa Time (EAT), a fixed **`+03:00`** offset with no Daylight Saving Time.
 - The time module avoids dependencies on `Intl` or external libraries by shifting unix timestamps by $+10,800$ seconds and extracting UTC calendar components (`d.getUTCFullYear()`, `d.getUTCHours()`, etc.).
 - Input parsing strictly validates Gregorian 24-hour time format `DD/MM/YYYY HH:MM`, ensuring leap years and month day counts are validated.
-- All preview cards present explicit AM/PM confirmations (e.g. `Saturday, September 05, 2026 at 02:30 PM (14:30 Addis Ababa time)`) to eliminate 12-hour/24-hour confusion.
+- All preview cards present explicit 12-hour and 24-hour confirmations (e.g. `Mon 7 Dec 2026, 2:30 PM (14:30)`) to eliminate 12-hour/24-hour confusion.
+- An inline-button date & time picker (`lib/datepicker.js`) provides quick-pick weekdays, a Monday-first monthly calendar, 12-hour hour selection with passed-hour disabling for today, quarter/exact minute selection, optional end-time durations, and session-nonce expiry validation, while preserving typed `DD/MM/YYYY HH:MM` as a fallback.
 - Midnight boundaries are calculated with second-level precision: events at `00:00:00` are included in today, while `23:59:59` of the prior day is excluded.
 
 ### Internationalization (`lib/i18n.js` + `lib/locales/en.js`)
@@ -138,12 +139,14 @@ Per project instructions, `docs/tgcloud-sdk.md` was thoroughly analyzed:
 
 ## 8. Test Suite Verification
 
-A comprehensive test suite of **41 automated tests** across 5 test suites was created in `tests/`:
+A comprehensive test suite of **57 automated tests** across 7 test suites was created in `tests/`:
 
 1. `tests/time.test.js`: Validates +03:00 shifts, leap year handling, invalid inputs, AM/PM formatting, and exact midnight boundaries.
-2. `tests/formatters.test.js`: Validates markdown escaping, category emojis, event cards, week groupings, untouched forwarded posts, and manual post formatting.
-3. `tests/broadcast.test.js`: Validates 900, 1024, 1025, and 4100-character limits and chunk splitting.
-4. `tests/auth_rules.test.js`: Validates role and capability checks for owners, active/inactive admins, club officers, and public students.
-5. `tests/state_machine.test.js`: Validates payload extraction (photos, channel forwards), representative forward identification, 50-character custom limits, and preview rendering.
+2. `tests/datepicker.test.js`: Validates quick-pick labels, Monday-first calendar grid (month lengths, leap years, disabled past days, navigation limits), 12-hour hour labels, passed hours today, `< 64` byte callback data, and session expiry validation.
+3. `tests/formatters.test.js`: Validates markdown escaping, category emojis, event cards, week groupings, untouched forwarded posts, and manual post formatting.
+4. `tests/broadcast.test.js`: Validates 900, 1024, 1025, and 4100-character limits and chunk splitting.
+5. `tests/auth_rules.test.js`: Validates role and capability checks for owners, active/inactive admins, club officers, and public students.
+6. `tests/state_machine.test.js`: Validates payload extraction (photos, channel forwards), representative forward identification, 50-character custom limits, picker finalization/end-time validation, and preview rendering.
+7. `tests/config_safety.test.js`: Validates placeholder ID detection and owner-check safety.
 
-**Result**: All 41 tests passed (100% pass rate).
+**Result**: All 57 tests passed (100% pass rate).
