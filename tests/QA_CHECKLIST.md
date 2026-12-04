@@ -25,14 +25,16 @@ This checklist guides manual end-to-end verification of all bot behaviors, role 
   - Verify [☀️ Today's Events], [🗓️ This Week], and [🏷️ Browse by Category] buttons appear.
   - Verify [📝 Submit Post], [➕ Add Club Admin], and [🏛️ Register New Club] DO NOT appear for non-representatives.
 - [ ] Tap [☀️ Today's Events] or run `/today`:
-  - Verify approved events for today appear with category emojis, 12-hour AM/PM times, venue, and club.
-  - Verify pagination (`◀️ Prev`, `Next ▶️`, `1 / N`) if > 3 events.
+  - Verify HTML-formatted header `📅 Today · <Weekday> <day> <month> · N events`, spaced event cards with live/countdown/ended status tags, snippets, and `Read more ›` links (when `channel_message_id` exists) with link previews disabled.
+  - Verify pagination (`◀️ Prev`, `Next ▶️`, `1 / N`) and `🔍 #N` detail buttons work and stay under 4096 characters.
   - Verify `🏠 Main Menu` returns to the main menu.
 - [ ] Tap [🗓️ This Week] or run `/week`:
-  - Verify events grouped by day headers (e.g. `📅 Saturday, Sep 05 (1)`).
+  - Verify header with date range and total count, bold day headers (`Today`, `Tomorrow`, `<Weekday> <day> <month>`), empty days skipped, and pagination when needed.
 - [ ] Tap [🏷️ Browse by Category] or run `/events`:
   - Verify 2-column grid of categories.
-  - Tap a category (e.g. `🎓 Academic`): verify events for that category display with pagination and `🔙 Categories`.
+  - Tap a category (e.g. `🎓 Academic`): verify HTML event cards display with dates, pagination, and `🔙 Categories`.
+- [ ] Tap any `🔍 #N` button to open the single-event view:
+  - Verify full HTML details, status tag, and `🔗 Read full post` URL button above `Today's Events` / `Main Menu` when a channel post link exists.
 - [ ] Send a forwarded message or random text while idle:
   - Verify polite menu hint greeting appears, and NO submission wizard is started.
 - [ ] Send `/submit`:

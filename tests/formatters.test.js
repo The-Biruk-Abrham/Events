@@ -2,7 +2,10 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   safeEscape,
+  escapeHtml,
   getCategoryEmoji,
+  getEventStatusTag,
+  buildEventSnippet,
   formatEventCard,
   formatSingleEvent,
   formatTodayEvents,
@@ -11,6 +14,7 @@ import {
   formatChannelPost,
   formatAdminPendingCard,
 } from '../tgcloud/lib/formatters.js';
+import { buildChannelPostUrl } from '../tgcloud/lib/links.js';
 import { parseEventDateTimeInput } from '../tgcloud/lib/time.js';
 
 describe('Formatters and Localization', () => {
@@ -49,19 +53,96 @@ describe('Formatters and Localization', () => {
     assert.equal(getCategoryEmoji(''), '📌');
   });
 
-  it('formats event card for compact list views', () => {
-    const card = formatEventCard(sampleEvent, 1);
-    assert.match(card, /1\. \*Robotics & AI Expo 2026\*/);
-    assert.match(card, /AASTU Robotics & AI Society/);
-    assert.match(card, /Auditorium Hall/);
-    assert.match(card, /5:00 PM – 8:00 PM/);
+  it('safely escapes HTML special characters (&, <, >) in titles, locations, organizers, and snippets', () => {
+    assert.equal(escapeHtml('A & B <script>alert(1)</script> > 0'), 'A &amp; B &lt;script&gt;alert(1)&lt;/script&gt; &gt; 0');
+
+    const xssEvent = {
+      ...sampleEvent,
+      title: 'AI & ML <Intro> > All',
+      club_name: 'Dev & Ops <Club>',
+      location: 'Hall <A> & Room > B',
+      raw_content: { caption: 'Learn <b>HTML</b> & C++ <iostream> in practice!' },
+    };
+    const card = formatEventCard(xssEvent, {
+      referenceSec: parseEventDateTimeInput('05/09/2026 12:00'),
+    });
+    assert.match(card, /<b>AI &amp; ML &lt;Intro&gt; &gt; All<\/b>/);
+    assert.match(card, /Dev &amp; Ops &lt;Club&gt;/);
+    assert.match(card, /Hall &lt;A&gt; &amp; Room &gt; B/);
+    assert.match(card, /&amp; C\+\+ &lt;iostream&gt;/);
   });
 
-  it('formats single event detailed view', () => {
-    const view = formatSingleEvent(sampleEvent);
-    assert.match(view, /Robotics & AI Expo 2026/);
-    assert.match(view, /AASTU Robotics & AI Society/);
+  it('builds channel post links for public, private, and missing message id', () => {
+    const evWithMsg = { id: 1, channelMessageId: 42 };
+    assert.equal(
+      buildChannelPostUrl(evWithMsg, { channelUsername: 'aastu_events', channelId: -100123456 }),
+      'https://t.me/aastu_events/42'
+    );
+    assert.equal(
+      buildChannelPostUrl(evWithMsg, { channelUsername: '@aastu_events', channelId: -100123456 }),
+      'https://t.me/aastu_events/42'
+    );
+    assert.equal(
+      buildChannelPostUrl(evWithMsg, { channelUsername: '', channelId: -1004211514766 }),
+      'https://t.me/c/4211514766/42'
+    );
+    assert.equal(
+      buildChannelPostUrl({ id: 1, channelMessageId: null }, { channelUsername: 'aastu_events', channelId: -1004211514766 }),
+      null
+    );
+  });
+
+  it('computes status tag boundaries (before start, live, ended, no end time)', () => {
+    const start = parseEventDateTimeInput('05/09/2026 14:00');
+    const end = parseEventDateTimeInput('05/09/2026 16:00');
+    const evWithEnd = { start_datetime: start, end_datetime: end };
+    const evNoEnd = { start_datetime: start, end_datetime: null };
+
+    // 2h 15m before start
+    assert.equal(getEventStatusTag(evWithEnd, start - (2 * 3600 + 15 * 60)), '⏳ Starts in 2h 15m');
+    // 25m before start
+    assert.equal(getEventStatusTag(evWithEnd, start - 25 * 60), '⏳ Starts in 25m');
+    // Live at start and before end
+    assert.equal(getEventStatusTag(evWithEnd, start), '🔴 Live now');
+    assert.equal(getEventStatusTag(evWithEnd, end - 1), '🔴 Live now');
+    // Ended at end
+    assert.equal(getEventStatusTag(evWithEnd, end), '✅ Ended');
+
+    // No end time: first 2 hours are live, then ended
+    assert.equal(getEventStatusTag(evNoEnd, start + 3600), '🔴 Live now');
+    assert.equal(getEventStatusTag(evNoEnd, start + 2 * 3600), '✅ Ended');
+  });
+
+  it('truncates snippets on word boundaries and strips markup/newlines', () => {
+    const longCaption = 'First line\n\n*Bold* _italic_ `code` ' + 'word '.repeat(30);
+    const snippet = buildEventSnippet({ raw_content: { caption: longCaption } }, 110);
+    assert.ok(snippet.length <= 111); // 110 + '…'
+    assert.ok(snippet.endsWith('…'));
+    assert.doesNotMatch(snippet, /[\n*_`]/);
+    assert.equal(buildEventSnippet({ raw_content: { caption: '   ' } }), '');
+  });
+
+  it('formats event card for compact HTML list views with optional online badge and Read more link', () => {
+    const refSec = parseEventDateTimeInput('05/09/2026 15:00');
+    const card = formatEventCard(
+      { ...sampleEvent, channelMessageId: 99, online: true },
+      { referenceSec: refSec, linkOpts: { channelUsername: 'aastu_events', channelId: -1001 } }
+    );
+    assert.match(card, /<b>Robotics &amp; AI Expo 2026<\/b>/);
+    assert.match(card, /AASTU Robotics &amp; AI Society/);
+    assert.match(card, /📍 Auditorium Hall · 🌐 Online/);
+    assert.match(card, /5:00 PM – 8:00 PM\s+⏳ Starts in 2h/);
+    assert.match(card, /<a href="https:\/\/t\.me\/aastu_events\/99">Read more ›<\/a>/);
+  });
+
+  it('formats single event detailed HTML view', () => {
+    const view = formatSingleEvent(sampleEvent, {
+      referenceSec: parseEventDateTimeInput('05/09/2026 18:00'),
+    });
+    assert.match(view, /<b>Robotics &amp; AI Expo 2026<\/b>/);
+    assert.match(view, /AASTU Robotics &amp; AI Society/);
     assert.match(view, /Career\/Workshop/);
+    assert.match(view, /🔴 Live now/);
     assert.match(view, /Don't miss our live drone flight showcase!/);
   });
 
@@ -80,37 +161,63 @@ describe('Formatters and Localization', () => {
     assert.match(view, /CUSTOM \/ UNLISTED/);
   });
 
-  it('formats today events empty and populated', () => {
-    const emptyRes = formatTodayEvents([], 1);
+  it('formats today events empty and populated in HTML', () => {
+    const refSec = parseEventDateTimeInput('05/09/2026 15:00');
+    const emptyRes = formatTodayEvents([], 1, 5, 'en', refSec);
     assert.equal(emptyRes.totalCount, 0);
-    assert.match(emptyRes.text, /Today at AASTU/);
+    assert.match(emptyRes.text, /Today · Sat 5 Sep/);
     assert.match(emptyRes.text, /No events scheduled for today/);
+    assert.match(emptyRes.text, /\/week/);
 
-    const populatedRes = formatTodayEvents([sampleEvent], 1, 2);
+    const populatedRes = formatTodayEvents([sampleEvent], 1, 5, 'en', refSec);
     assert.equal(populatedRes.totalCount, 1);
     assert.equal(populatedRes.totalPages, 1);
-    assert.match(populatedRes.text, /Robotics & AI Expo 2026/);
+    assert.match(populatedRes.text, /📅 <b>Today · Sat 5 Sep · 1 event<\/b>/);
+    assert.match(populatedRes.text, /Robotics &amp; AI Expo 2026/);
   });
 
-  it('formats week events grouped by day', () => {
-    const emptyWeek = formatWeekEvents([]);
-    assert.match(emptyWeek, /No events scheduled for this week yet/);
+  it('formats week events grouped by day skipping empty days and handles empty week', () => {
+    const refSec = parseEventDateTimeInput('05/09/2026 10:00');
+    const emptyWeek = formatWeekEvents([], 1, 8, 'en', refSec);
+    assert.match(emptyWeek.text, /No events scheduled for the next 7 days yet/);
 
-    const event2 = {
+    const eventDay3 = {
       ...sampleEvent,
       id: 2,
       title: 'Football Championship',
       category_name: 'Sports',
-      start_datetime: parseEventDateTimeInput('06/09/2026 16:00'),
-      end_datetime: parseEventDateTimeInput('06/09/2026 18:00'),
+      start_datetime: parseEventDateTimeInput('08/09/2026 16:00'),
+      end_datetime: parseEventDateTimeInput('08/09/2026 18:00'),
     };
 
-    const weekText = formatWeekEvents([sampleEvent, event2]);
-    assert.match(weekText, /This Week at AASTU \(2 Total\)/);
-    assert.match(weekText, /Saturday, Sep 05/);
-    assert.match(weekText, /Sunday, Sep 06/);
-    assert.match(weekText, /Robotics & AI Expo 2026/);
-    assert.match(weekText, /Football Championship/);
+    const weekRes = formatWeekEvents([sampleEvent, eventDay3], 1, 8, 'en', refSec);
+    assert.match(weekRes.text, /This Week · 5 Sep – 11 Sep · 2 events/);
+    assert.match(weekRes.text, /<b>Today<\/b>/);
+    assert.doesNotMatch(weekRes.text, /<b>Tomorrow<\/b>/);
+    assert.match(weekRes.text, /<b>Tue 8 Sep<\/b>/);
+    assert.match(weekRes.text, /Robotics &amp; AI Expo 2026/);
+    assert.match(weekRes.text, /Football Championship/);
+  });
+
+  it('keeps every page under 4096 characters for a large number of long events', () => {
+    const refSec = parseEventDateTimeInput('05/09/2026 08:00');
+    const manyEvents = Array.from({ length: 25 }, (_, i) => ({
+      ...sampleEvent,
+      id: i + 1,
+      title: `Long Campus Symposium Event #${i + 1} with Extra Details & Info`,
+      location: 'Main Auditorium Hall Building B Room 101',
+      channelMessageId: 100 + i,
+      raw_content: {
+        caption: 'This is a detailed event description designed to fill out the snippet length cleanly. '.repeat(3),
+      },
+    }));
+
+    const page1 = formatTodayEvents(manyEvents, 1, 25, 'en', refSec, { channelUsername: 'aastu_events', channelId: -1001 });
+    assert.ok(page1.totalPages > 1, 'Should split into multiple pages to stay under 4096');
+    for (let p = 1; p <= page1.totalPages; p++) {
+      const res = formatTodayEvents(manyEvents, p, 25, 'en', refSec, { channelUsername: 'aastu_events', channelId: -1001 });
+      assert.ok(res.text.length <= 4096, `Page ${p} exceeded 4096 chars (${res.text.length})`);
+    }
   });
 
   it('formats forwarded channel post with untouched original caption and NO extra headers', () => {

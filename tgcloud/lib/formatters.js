@@ -3,12 +3,20 @@
 // Pure functions, safe for testing outside tgcloud.
 
 import {
+  DAYS_SHORT,
+  MONTHS_SHORT,
+  nowSec,
+  getAddisComponents,
   formatDateFull,
   formatTimeRange,
-  formatWeekDayHeader,
   getTodayRange,
+  getWeekRange,
 } from './time.js';
 import { t } from './i18n.js';
+import { buildChannelPostUrl } from './links.js';
+
+export const TELEGRAM_MAX_MESSAGE_LENGTH = 4096;
+const CARD_DIVIDER = '────────────────────';
 
 export const CATEGORY_EMOJIS = {
   academic: '🎓',
@@ -19,6 +27,17 @@ export const CATEGORY_EMOJIS = {
   religious: '🕊️',
   other: '📌',
 };
+
+/**
+ * Escapes characters for Telegram HTML parse mode (&, <, >).
+ */
+export function escapeHtml(text) {
+  if (text === null || text === undefined) return '';
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 /**
  * Escapes characters for Telegram Markdown V1 to prevent parsing errors.
@@ -39,204 +58,451 @@ export function getCategoryEmoji(categoryName = '') {
 }
 
 /**
- * Formats a single event card for compact list views (/today, /events).
+ * Computes event status tag at view time:
+ * - "🔴 Live now" if now is between start and end (first 2 hours if no end time)
+ * - "⏳ Starts in Xh Ym" / "⏳ Starts in Xm" if starting within 24 hours
+ * - "✅ Ended" afterwards
  */
-export function formatEventCard(event, index = null) {
-  const timeStr = formatTimeRange(event.start_datetime ?? event.startDatetime, event.end_datetime ?? event.endDatetime);
+export function getEventStatusTag(event, referenceSec = nowSec(), lang = 'en') {
+  const start = event?.start_datetime ?? event?.startDatetime;
+  if (start === null || start === undefined) return '';
+  const end = event?.end_datetime ?? event?.endDatetime;
+  const effectiveEnd = (end !== null && end !== undefined) ? end : (start + 2 * 3600);
+
+  if (referenceSec >= start && referenceSec < effectiveEnd) {
+    return t('events.status_live', lang);
+  }
+  if (referenceSec >= effectiveEnd) {
+    return t('events.status_ended', lang);
+  }
+
+  const diffSec = start - referenceSec;
+  if (diffSec < 86400) {
+    const totalMins = Math.max(1, Math.ceil(diffSec / 60));
+    const hours = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    let timeStr = '';
+    if (hours > 0 && mins > 0) {
+      timeStr = `${hours}h ${mins}m`;
+    } else if (hours > 0) {
+      timeStr = `${hours}h`;
+    } else {
+      timeStr = `${mins}m`;
+    }
+    return t('events.status_starts_in', lang, { time: timeStr });
+  }
+
+  return '';
+}
+
+/**
+ * Extracts and truncates a clean plain-text snippet (~110 chars on word boundary)
+ * from raw_content.caption or event.description.
+ */
+export function buildEventSnippet(event, maxLen = 110) {
+  const raw = event?.raw_content || event?.rawContent || {};
+  const source = (raw.caption || event?.description || '').trim();
+  if (!source) return '';
+
+  // Strip common markup characters and collapse newlines/whitespace
+  const clean = source
+    .replace(/[*_`~[\]\\]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!clean) return '';
+  if (clean.length <= maxLen) return clean;
+
+  const sliced = clean.slice(0, maxLen);
+  const lastSpace = sliced.lastIndexOf(' ');
+  const cut = lastSpace > Math.floor(maxLen * 0.4) ? sliced.slice(0, lastSpace) : sliced;
+  return `${cut.trimEnd()}…`;
+}
+
+/**
+ * Formats location line including "🌐 Online" if online flag or link_url is present.
+ */
+function formatLocationLine(event, lang = 'en') {
+  const raw = event?.raw_content || event?.rawContent || {};
+  const loc = (event?.location || '').trim();
+  const isOnline = Boolean(
+    event?.online ||
+    event?.isOnline ||
+    event?.is_online ||
+    event?.link_url ||
+    event?.linkUrl ||
+    raw.online ||
+    raw.link_url
+  );
+  const onlineBadge = t('events.online_badge', lang);
+
+  if (loc && isOnline) {
+    return `📍 ${escapeHtml(loc)} · ${onlineBadge}`;
+  }
+  if (loc) {
+    return `📍 ${escapeHtml(loc)}`;
+  }
+  if (isOnline) {
+    return `📍 ${onlineBadge}`;
+  }
+  return '';
+}
+
+/**
+ * Formats a compact HTML event card for /today, /week, and /events <category>.
+ */
+export function formatEventCard(event, {
+  referenceSec = nowSec(),
+  showDate = false,
+  showStatus = true,
+  lang = 'en',
+  linkOpts = undefined,
+} = {}) {
+  const startSec = event.start_datetime ?? event.startDatetime;
+  const endSec = event.end_datetime ?? event.endDatetime;
+  const timeStr = formatTimeRange(startSec, endSec);
   const catName = event.category_name || event.categoryName || event.custom_category || event.customCategory || 'General';
   const emoji = getCategoryEmoji(catName);
-  const title = safeEscape(event.title || 'Untitled Event');
-  const club = safeEscape(event.club_name || event.clubName || event.custom_club || event.customClub || 'University Club');
-  const location = safeEscape(event.location || 'Campus');
-  const categoryEscaped = safeEscape(catName);
+  const title = escapeHtml(event.title || 'Untitled Event');
+  const rawClub = (event.club_name || event.clubName || event.custom_club || event.customClub || '').trim();
+  const statusTag = showStatus ? getEventStatusTag(event, referenceSec, lang) : '';
 
-  const prefix = index !== null ? `${index}. ` : '';
+  let timeLine = `🕑 ${timeStr}`;
+  if (showDate && (startSec || startSec === 0)) {
+    const c = getAddisComponents(startSec);
+    const shortDate = `${DAYS_SHORT[c.dayOfWeek]} ${c.date} ${MONTHS_SHORT[c.month - 1]}`;
+    timeLine = `🕑 ${shortDate} · ${timeStr}`;
+  }
+  if (statusTag) {
+    timeLine += `   ${statusTag}`;
+  }
 
   const lines = [
-    `${prefix}*${title}*`,
-    `  ${emoji} *${categoryEscaped}* • 🏢 ${club}`,
-    `  ⏰ ${timeStr} • 📍 ${location}`,
+    `${emoji} <b>${title}</b>`,
+    timeLine,
   ];
 
-  if (event.recurring && (event.recurrence_pattern || event.recurrencePattern)) {
-    lines.push(`  🔄 _${safeEscape(event.recurrence_pattern || event.recurrencePattern)}_`);
+  const locLine = formatLocationLine(event, lang);
+  if (locLine) {
+    lines.push(locLine);
+  }
+
+  if (rawClub) {
+    lines.push(`🏛 ${escapeHtml(rawClub)}`);
+  }
+
+  const snippet = buildEventSnippet(event, 110);
+  if (snippet) {
+    lines.push(`<i>${escapeHtml(snippet)}</i>`);
+  }
+
+  const postUrl = buildChannelPostUrl(event, linkOpts);
+  if (postUrl) {
+    lines.push(`<a href="${escapeHtml(postUrl)}">${t('events.read_more', lang)}</a>`);
   }
 
   return lines.join('\n');
 }
 
 /**
- * Formats full detailed view of an event in Addis Ababa time.
+ * Formats full detailed HTML view of a single event in Addis Ababa time.
  */
-export function formatSingleEvent(event) {
+export function formatSingleEvent(event, {
+  referenceSec = nowSec(),
+  lang = 'en',
+} = {}) {
   const startSec = event.start_datetime ?? event.startDatetime;
   const endSec = event.end_datetime ?? event.endDatetime;
   const dateStr = formatDateFull(startSec);
   const timeStr = formatTimeRange(startSec, endSec);
+  const statusTag = getEventStatusTag(event, referenceSec, lang);
 
   const catName = event.category_name || event.categoryName || event.custom_category || event.customCategory || 'General';
   const emoji = getCategoryEmoji(catName);
-  const title = safeEscape(event.title || 'Untitled Event');
-  const club = safeEscape(event.club_name || event.clubName || event.custom_club || event.customClub || 'University Club');
-  const location = safeEscape(event.location || 'Campus');
-  const categoryEscaped = safeEscape(catName);
+  const title = escapeHtml(event.title || 'Untitled Event');
+  const rawClub = (event.club_name || event.clubName || event.custom_club || event.customClub || '').trim();
+  const categoryEscaped = escapeHtml(catName);
 
   const isCustomClub = Boolean(event.is_custom_club || (!event.clubId && !event.club && (event.custom_club || event.customClub)));
   const isCustomCat = Boolean(event.is_custom_category || (!event.categoryId && !event.category && (event.custom_category || event.customCategory)));
 
-  let clubLine = `🏛️ *Organizer:* ${club}`;
-  if (isCustomClub) {
-    clubLine = `⚠️ *Organizer:* ${club} _(CUSTOM / UNVERIFIED ENTRY)_`;
-  }
-
-  let catLine = `${emoji} *Category:* ${categoryEscaped}`;
-  if (isCustomCat) {
-    catLine = `⚠️ *Category:* ${categoryEscaped} _(CUSTOM / UNLISTED)_`;
-  }
-
   const lines = [
-    `✨ *${title}* ✨`,
-    '────────────────────────────',
-    clubLine,
-    catLine,
-    `📅 *Date:* ${dateStr}`,
-    `⏰ *Time:* ${timeStr}`,
-    `📍 *Location:* ${location}`,
+    `${emoji} <b>${title}</b>`,
+    CARD_DIVIDER,
   ];
+
+  if (rawClub) {
+    const clubEsc = escapeHtml(rawClub);
+    lines.push(
+      isCustomClub
+        ? `🏛 <b>Organizer:</b> ${clubEsc} <i>(CUSTOM / UNVERIFIED ENTRY)</i>`
+        : `🏛 <b>Organizer:</b> ${clubEsc}`
+    );
+  }
+
+  lines.push(
+    isCustomCat
+      ? `${emoji} <b>Category:</b> ${categoryEscaped} <i>(CUSTOM / UNLISTED)</i>`
+      : `${emoji} <b>Category:</b> ${categoryEscaped}`
+  );
+
+  lines.push(`📅 <b>Date:</b> ${escapeHtml(dateStr)}`);
+  lines.push(`🕑 <b>Time:</b> ${escapeHtml(timeStr)}${statusTag ? `   ${statusTag}` : ''}`);
+
+  const locLine = formatLocationLine(event, lang);
+  if (locLine) {
+    lines.push(locLine.replace(/^📍 /, '📍 <b>Location:</b> '));
+  }
 
   const recPattern = event.recurrence_pattern || event.recurrencePattern;
   if (event.recurring && recPattern) {
-    lines.push(`🔄 *Recurrence:* ${safeEscape(recPattern)}`);
+    lines.push(`🔄 <b>Recurrence:</b> ${escapeHtml(recPattern)}`);
   }
 
   const raw = event.raw_content || event.rawContent || {};
-  const caption = (raw.caption || '').trim();
+  const caption = (raw.caption || event.description || '').trim();
   if (caption) {
     lines.push('');
-    lines.push('📝 *Original Announcement:*');
-    lines.push(`${safeEscape(caption)}`);
+    lines.push('📝 <b>Details:</b>');
+    lines.push(escapeHtml(caption));
   }
 
   return lines.join('\n');
 }
 
 /**
- * Formats today's events list with pagination.
- * Returns { text, totalPages, totalCount }
+ * Dynamically paginates rendered items so every page stays strictly <= maxLen (4096).
  */
-export function formatTodayEvents(events, page = 1, pageSize = 3, lang = 'en') {
-  const { formattedToday } = getTodayRange();
-  const totalCount = events.length;
+function paginateFormattedItems({
+  header,
+  items,
+  itemStrings,
+  separator,
+  page = 1,
+  pageSize = 5,
+  lang = 'en',
+  maxLen = TELEGRAM_MAX_MESSAGE_LENGTH,
+}) {
+  const totalCount = items.length;
+  const maxFooterLen = t('common.page_footer_html', lang, { page: 999, total: 999 }).length + 4;
 
-  if (totalCount === 0) {
-    return {
-      text: t('events.today_empty', lang, { todayDate: formattedToday }),
-      totalPages: 0,
-      totalCount: 0,
-    };
-  }
-
-  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
-  const currentPage = Math.max(1, Math.min(page, totalPages));
-
-  const startIdx = (currentPage - 1) * pageSize;
-  const pageEvents = events.slice(startIdx, startIdx + pageSize);
-
-  const header = t('events.today_header', lang, { todayDate: formattedToday, count: totalCount });
-  const cards = pageEvents.map((ev, i) => formatEventCard(ev, startIdx + i + 1));
-  const body = cards.join('\n\n');
-  const footer = totalPages > 1 ? t('common.page_footer', lang, { page: currentPage, total: totalPages }) : '';
-
-  return {
-    text: header + body + footer,
-    totalPages,
-    totalCount,
-    pageEvents,
-    startIdx,
-  };
-}
-
-/**
- * Formats the 7-day upcoming events schedule grouped by day.
- */
-export function formatWeekEvents(events, lang = 'en') {
-  if (!events || events.length === 0) {
-    return t('events.week_empty', lang);
-  }
-
-  // Group events by day header (e.g. "Saturday, Sep 05")
-  const groups = new Map();
-  for (const ev of events) {
-    const startSec = ev.start_datetime ?? ev.startDatetime;
-    const dayLabel = formatWeekDayHeader(startSec);
-    if (!groups.has(dayLabel)) {
-      groups.set(dayLabel, []);
+  const pages = [];
+  let idx = 0;
+  while (idx < itemStrings.length) {
+    let end = Math.min(idx + pageSize, itemStrings.length);
+    while (end > idx + 1) {
+      const candidateBody = itemStrings.slice(idx, end).join(separator);
+      if (header.length + candidateBody.length + maxFooterLen <= maxLen) {
+        break;
+      }
+      end--;
     }
-    groups.get(dayLabel).push(ev);
-  }
-
-  const header = t('events.week_header', lang, { count: events.length });
-  const sections = [];
-
-  for (const [dayLabel, dayEvents] of groups.entries()) {
-    const dayHeader = `📅 *${dayLabel}* (${dayEvents.length})`;
-    const cards = dayEvents.map((ev) => {
-      const startSec = ev.start_datetime ?? ev.startDatetime;
-      const endSec = ev.end_datetime ?? ev.endDatetime;
-      const timeStr = formatTimeRange(startSec, endSec);
-      const catName = ev.category_name || ev.categoryName || ev.custom_category || ev.customCategory || 'General';
-      const emoji = getCategoryEmoji(catName);
-      const title = safeEscape(ev.title || 'Untitled Event');
-      const club = safeEscape(ev.club_name || ev.clubName || ev.custom_club || ev.customClub || 'Club');
-      const loc = safeEscape(ev.location || 'Campus');
-
-      return (
-        `  • *${title}*\n` +
-        `    ${emoji} ${safeEscape(catName)} • ⏰ ${timeStr}\n` +
-        `    🏢 ${club} • 📍 ${loc}`
-      );
+    let body = itemStrings.slice(idx, end).join(separator);
+    const availableForBody = maxLen - header.length - maxFooterLen;
+    if (body.length > availableForBody && availableForBody > 20) {
+      body = body.slice(0, availableForBody - 1) + '…';
+    }
+    pages.push({
+      startIdx: idx,
+      endIdx: end,
+      body,
     });
-
-    sections.push(`${dayHeader}\n${cards.join('\n')}`);
+    idx = end;
   }
 
-  return header + sections.join('\n\n');
+  const totalPages = Math.max(1, pages.length);
+  const currentPage = Math.max(1, Math.min(page, totalPages));
+  const chosen = pages[currentPage - 1];
+  const footer = totalPages > 1
+    ? t('common.page_footer_html', lang, { page: currentPage, total: totalPages })
+    : '';
+
+  return {
+    text: header + chosen.body + footer,
+    totalPages,
+    totalCount,
+    pageEvents: items.slice(chosen.startIdx, chosen.endIdx),
+    startIdx: chosen.startIdx,
+  };
 }
 
 /**
- * Formats category-filtered events with pagination.
- * Returns { text, totalPages, totalCount }
+ * Formats today's events list in HTML with dynamic <= 4096 pagination.
+ * Returns { text, totalPages, totalCount, pageEvents, startIdx }
  */
-export function formatCategoryEvents(categoryName, events, page = 1, pageSize = 3, lang = 'en') {
-  const emoji = getCategoryEmoji(categoryName);
-  const totalCount = events.length;
+export function formatTodayEvents(
+  events,
+  page = 1,
+  pageSize = 5,
+  lang = 'en',
+  referenceSec = nowSec(),
+  linkOpts = undefined
+) {
+  const c = getAddisComponents(referenceSec);
+  const dateLabel = `${DAYS_SHORT[c.dayOfWeek]} ${c.date} ${MONTHS_SHORT[c.month - 1]}`;
+  const sorted = [...(events || [])].sort(
+    (a, b) => (a.start_datetime ?? a.startDatetime ?? 0) - (b.start_datetime ?? b.startDatetime ?? 0)
+  );
+  const totalCount = sorted.length;
 
   if (totalCount === 0) {
     return {
-      text: t('events.category_empty', lang, { categoryName: safeEscape(categoryName), emoji }),
+      text: t('events.today_empty', lang, { dateLabel }),
       totalPages: 0,
       totalCount: 0,
+      pageEvents: [],
+      startIdx: 0,
     };
   }
 
-  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
-  const currentPage = Math.max(1, Math.min(page, totalPages));
+  const header = t('events.today_header', lang, { dateLabel, count: totalCount });
+  const cards = sorted.map((ev) =>
+    formatEventCard(ev, { referenceSec, showDate: false, showStatus: true, lang, linkOpts })
+  );
 
-  const startIdx = (currentPage - 1) * pageSize;
-  const pageEvents = events.slice(startIdx, startIdx + pageSize);
+  return paginateFormattedItems({
+    header,
+    items: sorted,
+    itemStrings: cards,
+    separator: `\n${CARD_DIVIDER}\n`,
+    page,
+    pageSize,
+    lang,
+  });
+}
 
-  const header = t('events.category_header', lang, { categoryName: safeEscape(categoryName), emoji, count: totalCount });
-  const cards = pageEvents.map((ev, i) => formatEventCard(ev, startIdx + i + 1));
-  const body = cards.join('\n\n');
-  const footer = totalPages > 1 ? t('common.page_footer', lang, { page: currentPage, total: totalPages }) : '';
+/**
+ * Formats the 7-day upcoming events schedule grouped by day in HTML.
+ * Skips days with no events and paginates automatically if > 4096 chars.
+ * Returns { text, totalPages, totalCount, pageEvents, startIdx }
+ */
+export function formatWeekEvents(
+  events,
+  page = 1,
+  pageSize = 8,
+  lang = 'en',
+  referenceSec = nowSec(),
+  linkOpts = undefined
+) {
+  const sorted = [...(events || [])].sort(
+    (a, b) => (a.start_datetime ?? a.startDatetime ?? 0) - (b.start_datetime ?? b.startDatetime ?? 0)
+  );
+  const totalCount = sorted.length;
 
-  return {
-    text: header + body + footer,
-    totalPages,
-    totalCount,
-    pageEvents,
-    startIdx,
-  };
+  if (totalCount === 0) {
+    return {
+      text: t('events.week_empty', lang),
+      totalPages: 0,
+      totalCount: 0,
+      pageEvents: [],
+      startIdx: 0,
+    };
+  }
+
+  const { start: weekStartSec, end: weekEndSec } = getWeekRange(referenceSec);
+  const ws = getAddisComponents(weekStartSec);
+  const we = getAddisComponents(weekEndSec - 1);
+  const rangeLabel = `${ws.date} ${MONTHS_SHORT[ws.month - 1]} – ${we.date} ${MONTHS_SHORT[we.month - 1]}`;
+  const header = t('events.week_header', lang, { rangeLabel, count: totalCount });
+
+  const { start: todayStartSec } = getTodayRange(referenceSec);
+  const tomorrowStartSec = todayStartSec + 86400;
+  const dayAfterStartSec = todayStartSec + 2 * 86400;
+
+  function getDayHeading(startSec) {
+    if (startSec >= todayStartSec && startSec < tomorrowStartSec) {
+      return t('events.day_today', lang);
+    }
+    if (startSec >= tomorrowStartSec && startSec < dayAfterStartSec) {
+      return t('events.day_tomorrow', lang);
+    }
+    const c = getAddisComponents(startSec);
+    return `${DAYS_SHORT[c.dayOfWeek]} ${c.date} ${MONTHS_SHORT[c.month - 1]}`;
+  }
+
+  function getDayKey(startSec) {
+    const c = getAddisComponents(startSec);
+    return `${c.year}-${c.month}-${c.date}`;
+  }
+
+  // Build per-event strings, attaching the bold day header to the first event of each day
+  // so pagination never splits a day's events awkwardly without a heading.
+  const itemStrings = [];
+  let lastDayKey = null;
+  for (const ev of sorted) {
+    const startSec = ev.start_datetime ?? ev.startDatetime ?? 0;
+    const dayKey = getDayKey(startSec);
+    const card = formatEventCard(ev, {
+      referenceSec,
+      showDate: false,
+      showStatus: true,
+      lang,
+      linkOpts,
+    });
+    if (dayKey !== lastDayKey) {
+      const heading = `<b>${escapeHtml(getDayHeading(startSec))}</b>`;
+      itemStrings.push(`${heading}\n${card}`);
+      lastDayKey = dayKey;
+    } else {
+      itemStrings.push(card);
+    }
+  }
+
+  return paginateFormattedItems({
+    header,
+    items: sorted,
+    itemStrings,
+    separator: `\n${CARD_DIVIDER}\n`,
+    page,
+    pageSize,
+    lang,
+  });
+}
+
+/**
+ * Formats category-filtered events in HTML with dynamic <= 4096 pagination.
+ * Returns { text, totalPages, totalCount, pageEvents, startIdx }
+ */
+export function formatCategoryEvents(
+  categoryName,
+  events,
+  page = 1,
+  pageSize = 5,
+  lang = 'en',
+  referenceSec = nowSec(),
+  linkOpts = undefined
+) {
+  const emoji = getCategoryEmoji(categoryName);
+  const catEsc = escapeHtml(categoryName);
+  const sorted = [...(events || [])].sort(
+    (a, b) => (a.start_datetime ?? a.startDatetime ?? 0) - (b.start_datetime ?? b.startDatetime ?? 0)
+  );
+  const totalCount = sorted.length;
+
+  if (totalCount === 0) {
+    return {
+      text: t('events.category_empty', lang, { categoryName: catEsc, emoji }),
+      totalPages: 0,
+      totalCount: 0,
+      pageEvents: [],
+      startIdx: 0,
+    };
+  }
+
+  const header = t('events.category_header', lang, { categoryName: catEsc, emoji, count: totalCount });
+  const cards = sorted.map((ev) =>
+    formatEventCard(ev, { referenceSec, showDate: true, showStatus: true, lang, linkOpts })
+  );
+
+  return paginateFormattedItems({
+    header,
+    items: sorted,
+    itemStrings: cards,
+    separator: `\n${CARD_DIVIDER}\n`,
+    page,
+    pageSize,
+    lang,
+  });
 }
 
 /**

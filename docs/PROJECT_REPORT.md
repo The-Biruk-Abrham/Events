@@ -139,14 +139,14 @@ Per project instructions, `docs/tgcloud-sdk.md` was thoroughly analyzed:
 
 ## 8. Test Suite Verification
 
-A comprehensive test suite of **57 automated tests** across 7 test suites was created in `tests/`:
+A comprehensive test suite of **62 automated tests** across 7 test suites was created in `tests/`:
 
 1. `tests/time.test.js`: Validates +03:00 shifts, leap year handling, invalid inputs, AM/PM formatting, and exact midnight boundaries.
 2. `tests/datepicker.test.js`: Validates quick-pick labels, Monday-first calendar grid (month lengths, leap years, disabled past days, navigation limits), 12-hour hour labels, passed hours today, `< 64` byte callback data, and session expiry validation.
-3. `tests/formatters.test.js`: Validates markdown escaping, category emojis, event cards, week groupings, untouched forwarded posts, and manual post formatting.
+3. `tests/formatters.test.js`: Validates HTML escaping (`&`, `<`, `>`), channel link building (`lib/links.js`), view-time status tags (`🔴 Live now`, `⏳ Starts in`, `✅ Ended`), word-boundary snippet truncation, `/today` and `/week` HTML layouts with empty-day skipping, dynamic `<= 4096` character pagination, Markdown escaping, untouched forwarded posts, and manual post formatting.
 4. `tests/broadcast.test.js`: Validates 900, 1024, 1025, and 4100-character limits and chunk splitting.
 5. `tests/auth_rules.test.js`: Validates role and capability checks for owners, active/inactive admins, club officers, and public students.
 6. `tests/state_machine.test.js`: Validates payload extraction (photos, channel forwards), representative forward identification, 50-character custom limits, picker finalization/end-time validation, and preview rendering.
 7. `tests/config_safety.test.js`: Validates placeholder ID detection and owner-check safety.
 
-**Result**: All 57 tests passed (100% pass rate).
+**Result**: All 62 tests passed (100% pass rate).

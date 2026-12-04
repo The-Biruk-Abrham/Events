@@ -89,6 +89,7 @@ import {
   broadcastEventToChannel,
   updateChannelMessageInPlace,
 } from './broadcast.js';
+import { buildChannelPostUrl } from './links.js';
 import { runSeed } from './seed.js';
 import {
   nowSec,
@@ -188,14 +189,23 @@ async function handleFinalizedDateTime(userId, res, originalDraft, { editQuery =
 /**
  * Safely edits a callback query's message (caption for media messages, text for text messages).
  */
-export async function safeEditQueryMessage(query, text, replyMarkup = null, parseMode = 'Markdown') {
+export async function safeEditQueryMessage(
+  query,
+  text,
+  replyMarkup = null,
+  parseMode = 'Markdown',
+  { disableLinkPreview = false } = {}
+) {
   const msg = query.message;
   const isMedia = Boolean(msg && (msg.photo || msg.video || msg.animation || msg.document || msg.caption));
   const chatId = msg?.chat?.id;
   const messageId = msg?.message_id;
+  const linkPreviewOpts = disableLinkPreview ? { is_disabled: true } : undefined;
 
   async function execute(pm) {
-    const plainText = pm ? text : text.replace(/[\\*_[\]`]/g, '');
+    const plainText = pm
+      ? text
+      : (parseMode === 'HTML' ? text.replace(/<\/?[^>]+>/g, '') : text.replace(/[\\*_[\]`]/g, ''));
     if (isMedia) {
       try {
         await api.editMessageCaption({
@@ -215,6 +225,7 @@ export async function safeEditQueryMessage(query, text, replyMarkup = null, pars
             text: plainText,
             parse_mode: pm,
             reply_markup: replyMarkup || undefined,
+            link_preview_options: linkPreviewOpts,
           });
         } else {
           throw err;
@@ -228,6 +239,7 @@ export async function safeEditQueryMessage(query, text, replyMarkup = null, pars
           text: plainText,
           parse_mode: pm,
           reply_markup: replyMarkup || undefined,
+          link_preview_options: linkPreviewOpts,
         });
       } catch (err) {
         const desc = (err.description || '').toLowerCase();
@@ -469,7 +481,7 @@ export async function handleMessageUpdate(message, ctx) {
   // 6. Today Command
   if (text === '/today') {
     const todayEvents = await getEvents({ status: 'approved', range: 'today' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, 1, 3);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, 1, 5);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -481,7 +493,8 @@ export async function handleMessageUpdate(message, ctx) {
     await api.sendMessage({
       chat_id: chatId,
       text: formatted,
-      parse_mode: 'Markdown',
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
       reply_markup: kb || undefined,
     });
     return;
@@ -490,17 +503,20 @@ export async function handleMessageUpdate(message, ctx) {
   // 7. Week Command
   if (text === '/week') {
     const weekEvents = await getEvents({ status: 'approved', range: 'week' });
-    const formatted = formatWeekEvents(weekEvents);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, 1, 8);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
-      totalPages: 1,
-      prefix: 'noop',
+      totalPages,
+      prefix: 'p:week',
       showMainMenu: true,
+      events: pageEvents,
+      startIdx,
     });
     await api.sendMessage({
       chat_id: chatId,
       text: formatted,
-      parse_mode: 'Markdown',
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
       reply_markup: kb || undefined,
     });
     return;
@@ -512,18 +528,21 @@ export async function handleMessageUpdate(message, ctx) {
     if (parts.length > 1) {
       const catQuery = parts.slice(1).join(' ');
       const catEvents = await getEvents({ status: 'approved', categoryName: catQuery });
-      const { text: formatted, totalPages } = formatCategoryEvents(catQuery, catEvents, 1, 3);
+      const { text: formatted, totalPages, pageEvents, startIdx } = formatCategoryEvents(catQuery, catEvents, 1, 5);
       const kb = buildPaginationKeyboard({
         currentPage: 1,
         totalPages,
         prefix: `p:cat:${catQuery}`,
         backCallback: 'btn:categories',
         showMainMenu: true,
+        events: pageEvents,
+        startIdx,
       });
       await api.sendMessage({
         chat_id: chatId,
         text: formatted,
-        parse_mode: 'Markdown',
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
         reply_markup: kb || undefined,
       });
       return;
@@ -1147,7 +1166,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
   if (data === 'btn:today') {
     await ack();
     const todayEvents = await getEvents({ status: 'approved', range: 'today' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, 1, 3);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, 1, 5);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -1156,7 +1175,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       events: pageEvents,
       startIdx,
     });
-    await safeEditQueryMessage(query, formatted, kb);
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
     return;
   }
 
@@ -1164,7 +1183,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     await ack();
     const targetPage = parseInt(data.split(':')[2], 10) || 1;
     const todayEvents = await getEvents({ status: 'approved', range: 'today' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, targetPage, 3);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, targetPage, 5);
     const kb = buildPaginationKeyboard({
       currentPage: targetPage,
       totalPages,
@@ -1173,21 +1192,40 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       events: pageEvents,
       startIdx,
     });
-    await safeEditQueryMessage(query, formatted, kb);
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
     return;
   }
 
   if (data === 'btn:week') {
     await ack();
     const weekEvents = await getEvents({ status: 'approved', range: 'week' });
-    const formatted = formatWeekEvents(weekEvents);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, 1, 8);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
-      totalPages: 1,
-      prefix: 'noop',
+      totalPages,
+      prefix: 'p:week',
       showMainMenu: true,
+      events: pageEvents,
+      startIdx,
     });
-    await safeEditQueryMessage(query, formatted, kb);
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
+    return;
+  }
+
+  if (data.startsWith('p:week:')) {
+    await ack();
+    const targetPage = parseInt(data.split(':')[2], 10) || 1;
+    const weekEvents = await getEvents({ status: 'approved', range: 'week' });
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, targetPage, 8);
+    const kb = buildPaginationKeyboard({
+      currentPage: targetPage,
+      totalPages,
+      prefix: 'p:week',
+      showMainMenu: true,
+      events: pageEvents,
+      startIdx,
+    });
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
     return;
   }
 
@@ -1205,7 +1243,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const cat = await getCategoryById(catId);
     const catName = cat?.name || 'Category';
     const catEvents = await getEvents({ status: 'approved', categoryId: catId });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatCategoryEvents(catName, catEvents, 1, 3);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatCategoryEvents(catName, catEvents, 1, 5);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -1215,7 +1253,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       events: pageEvents,
       startIdx,
     });
-    await safeEditQueryMessage(query, formatted, kb);
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
     return;
   }
 
@@ -1227,7 +1265,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const cat = await getCategoryById(catId);
     const catName = cat?.name || 'Category';
     const catEvents = await getEvents({ status: 'approved', categoryId: catId });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatCategoryEvents(catName, catEvents, targetPage, 3);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatCategoryEvents(catName, catEvents, targetPage, 5);
     const kb = buildPaginationKeyboard({
       currentPage: targetPage,
       totalPages,
@@ -1237,7 +1275,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       events: pageEvents,
       startIdx,
     });
-    await safeEditQueryMessage(query, formatted, kb);
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
     return;
   }
 
@@ -1277,15 +1315,17 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       return;
     }
     const card = formatSingleEvent(ev);
-    const kb = {
-      inline_keyboard: [
-        [
-          { text: t('btn.today', 'en'), callback_data: 'btn:today' },
-          { text: t('common.main_menu', 'en'), callback_data: 'btn:main_menu' },
-        ],
-      ],
-    };
-    await safeEditQueryMessage(query, card, kb);
+    const postUrl = buildChannelPostUrl(ev);
+    const inlineRows = [];
+    if (postUrl) {
+      inlineRows.push([{ text: t('events.read_full_post_btn', 'en'), url: postUrl }]);
+    }
+    inlineRows.push([
+      { text: t('btn.today', 'en'), callback_data: 'btn:today' },
+      { text: t('common.main_menu', 'en'), callback_data: 'btn:main_menu' },
+    ]);
+    const kb = { inline_keyboard: inlineRows };
+    await safeEditQueryMessage(query, card, kb, 'HTML', { disableLinkPreview: true });
     return;
   }
 

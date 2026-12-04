@@ -35,6 +35,8 @@ Open `tgcloud/lib/config.js` in your editor. You need three Telegram IDs:
 3. **`CHANNEL_ID`**: The username or Chat ID of your broadcast channel.
    - Add the bot to your public channel as an **Administrator** with **Post Messages** and **Edit Messages** permissions.
    - Set to your channel username (e.g. `'@aastu_events'`) or channel ID.
+4. **`CHANNEL_USERNAME`**: Your public channel's username **without `@`** (e.g. `'aastu_events'`), or `''` if the channel is private.
+   - Used by `tgcloud/lib/links.js` to build `Read more ›` and `🔗 Read full post` links in `/today`, `/week`, `/events`, and single-event views (`https://t.me/<username>/<msg_id>` for public channels, or `https://t.me/c/<id>/<msg_id>` for private channels).
 
 Save `tgcloud/lib/config.js`.
 
@@ -104,6 +106,7 @@ aastu-events-serverless/
 │       ├── auth.js             # DB-backed authorization service
 │       ├── formatters.js       # Event card, channel post & admin card formatting
 │       ├── keyboards.js        # Compact inline keyboard builders (<64 bytes)
+│       ├── links.js            # Channel post URL builder (public & private channels)
 │       ├── datepicker.js       # Inline date & time picker (quick-pick, calendar, 12h hours, minutes)
 │       ├── broadcast.js        # Channel broadcast & caption limit splitting
 │       ├── state_machine.js    # Conversational submission state transitions

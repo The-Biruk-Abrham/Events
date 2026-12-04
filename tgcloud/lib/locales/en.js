@@ -17,6 +17,7 @@ export default {
   'common.next': 'Next ▶️',
   'common.page_info': ({ current, total }) => `${current} / ${total}`,
   'common.page_footer': ({ page, total }) => `\n\n_Page ${page} of ${total}_`,
+  'common.page_footer_html': ({ page, total }) => `\n\n<i>Page ${page} of ${total}</i>`,
 
   // /whoami and /chatid commands
   'command.whoami': ({ userId, username, role, clubs, permissions }) =>
@@ -69,21 +70,29 @@ export default {
   'btn.remove_club_admin': '➖ Remove Club Officer',
   'btn.register_club': '🏛️ Register New Club',
 
-  // Browsing Events
-  'events.today_empty': ({ todayDate }) =>
-    `☀️ *Today at AASTU (${todayDate})*\n\nNo events scheduled for today.\nCheck out upcoming events with \`/week\` or browse by \`/events\`!`,
-  'events.today_header': ({ todayDate, count }) =>
-    `☀️ *Today at AASTU (${todayDate})*\n_${count} event${count === 1 ? '' : 's'} scheduled_\n────────────────────────────\n\n`,
+  // Browsing Events (HTML)
+  'events.today_empty': ({ dateLabel }) =>
+    `📅 <b>Today · ${dateLabel}</b>\n\nNo events scheduled for today.\n💡 Try /week to see upcoming events or /events to browse by category.`,
+  'events.today_header': ({ dateLabel, count }) =>
+    `📅 <b>Today · ${dateLabel} · ${count} event${count === 1 ? '' : 's'}</b>\n\n`,
   'events.week_empty':
-    '🗓️ *This Week at AASTU*\n\nNo events scheduled for this week yet.\nStay tuned for new club announcements!',
-  'events.week_header': ({ count }) =>
-    `🗓️ *This Week at AASTU (${count} Total)*\n────────────────────────────\n`,
+    '🗓️ <b>This Week at AASTU</b>\n\nNo events scheduled for the next 7 days yet.\n💡 Check back soon or browse by /events!',
+  'events.week_header': ({ rangeLabel, count }) =>
+    `🗓️ <b>This Week · ${rangeLabel} · ${count} event${count === 1 ? '' : 's'}</b>\n\n`,
   'events.category_picker_prompt':
     '🏷️ *Browse Events by Category*\n\nSelect a category below to explore campus activities:',
   'events.category_empty': ({ categoryName, emoji }) =>
-    `${emoji} *${categoryName} Events*\n\nNo upcoming ${categoryName} events currently scheduled.\nTry another category with \`/events\`!`,
+    `${emoji} <b>${categoryName} Events</b>\n\nNo upcoming ${categoryName} events currently scheduled.\n💡 Try another category with /events!`,
   'events.category_header': ({ categoryName, emoji, count }) =>
-    `${emoji} *${categoryName} Events*\n_${count} upcoming event${count === 1 ? '' : 's'}_\n────────────────────────────\n\n`,
+    `${emoji} <b>${categoryName} · ${count} event${count === 1 ? '' : 's'}</b>\n\n`,
+  'events.status_live': '🔴 Live now',
+  'events.status_ended': '✅ Ended',
+  'events.status_starts_in': ({ time }) => `⏳ Starts in ${time}`,
+  'events.read_more': 'Read more ›',
+  'events.read_full_post_btn': '🔗 Read full post',
+  'events.day_today': 'Today',
+  'events.day_tomorrow': 'Tomorrow',
+  'events.online_badge': '🌐 Online',
 
   // Idle Message Hints
   'idle.officer_forward_hint':
