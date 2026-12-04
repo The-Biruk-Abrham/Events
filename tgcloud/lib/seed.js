@@ -5,7 +5,7 @@
 import { db } from 'sdk';
 import { eq } from 'sdk/db';
 import { categories, clubs, events, admins } from '../schema.js';
-import { nowSec } from './time.js';
+import { nowSec, getTodayRange } from './time.js';
 
 export async function runSeed(actorId) {
   const now = nowSec();
@@ -75,14 +75,88 @@ export async function runSeed(actorId) {
     }
   }
 
-  // 3. Sample Events
+  // 3. Sample Events (Today + This Week, idempotent by title)
+  const { start: todayStart } = getTodayRange(now);
   const eventDefs = [
+    // --- Today's Events (covers Ended, Live now, Starts in, Online, and No-Link) ---
+    {
+      title: 'Morning Competitive Programming Warmup',
+      clubName: 'AASTU Software Development Club',
+      catName: 'Academic',
+      startDatetime: Math.min(todayStart + 9 * 3600, now - 3 * 3600),
+      endDatetime: Math.min(todayStart + 11 * 3600, now - 3600),
+      location: 'ICT Lab 204',
+      status: 'approved',
+      channelMessageId: 1040,
+      approvedBy: 'Alex Superadmin',
+      caption: 'Sharpen your algorithms & data structures before the weekend contest. Bring your laptop and student ID.',
+      mediaType: 'text',
+      isForwarded: false,
+    },
+    {
+      title: 'AASTU Tech & Innovation Showcase',
+      clubName: 'AASTU Robotics & AI Society',
+      catName: 'Career/Workshop',
+      startDatetime: Math.max(todayStart, now - 30 * 60),
+      endDatetime: Math.min(todayStart + 23 * 3600 + 1800, now + 90 * 60),
+      location: 'Main Auditorium Hall',
+      status: 'approved',
+      channelMessageId: 1041,
+      approvedBy: 'Alex Superadmin',
+      caption: 'Live student project demos, hardware prototypes, and Q&A with senior engineering mentors across campus.',
+      mediaType: 'text',
+      isForwarded: false,
+    },
+    {
+      title: 'Web3 & Smart Contracts Study Jam',
+      clubName: 'AASTU Software Development Club',
+      catName: 'Career/Workshop',
+      startDatetime: Math.min(todayStart + 22 * 3600, now + 2 * 3600 + 15 * 60),
+      endDatetime: Math.min(todayStart + 23 * 3600 + 1800, now + 4 * 3600),
+      location: '',
+      online: true,
+      status: 'approved',
+      channelMessageId: 1045,
+      approvedBy: 'Alex Superadmin',
+      caption: 'Hands-on virtual session covering Solidity basics, wallet security, and building your first dApp.',
+      mediaType: 'text',
+      isForwarded: false,
+    },
+    {
+      title: 'Evening Chess & Board Games Meetup',
+      clubName: 'AASTU Athletics & Sports Guild',
+      catName: 'Club Social',
+      startDatetime: Math.min(todayStart + 22 * 3600 + 1800, now + 4 * 3600),
+      endDatetime: Math.min(todayStart + 23 * 3600 + 3000, now + 5 * 3600 + 1800),
+      location: 'Student Lounge Block 12',
+      status: 'approved',
+      channelMessageId: null,
+      approvedBy: 'Alex Superadmin',
+      caption: 'Casual blitz chess, board games, and tea with fellow students. Beginners welcome!',
+      mediaType: 'text',
+      isForwarded: false,
+    },
+    // --- This Week's Events (Tomorrow + upcoming days) ---
+    {
+      title: 'Campus Basketball 3v3 Qualifiers',
+      clubName: 'AASTU Athletics & Sports Guild',
+      catName: 'Sports',
+      startDatetime: todayStart + 1 * 86400 + 15 * 3600,
+      endDatetime: todayStart + 1 * 86400 + 18 * 3600,
+      location: 'Outdoor Basketball Court',
+      status: 'approved',
+      channelMessageId: 1046,
+      approvedBy: 'Alex Superadmin',
+      caption: 'Tip-off at 3:00 PM! Come support your department squad in the 3v3 knockout qualifiers.',
+      mediaType: 'text',
+      isForwarded: false,
+    },
     {
       title: 'Annual AASTU Hackathon 2026 Opening Ceremony',
       clubName: 'AASTU Software Development Club',
       catName: 'Career/Workshop',
-      startDeltaHours: 2,
-      endDeltaHours: 6,
+      startDatetime: todayStart + 2 * 86400 + 10 * 3600,
+      endDatetime: todayStart + 2 * 86400 + 13 * 3600,
       location: 'ICT Center Block 508, Main Hall',
       status: 'approved',
       channelMessageId: 1042,
@@ -95,8 +169,8 @@ export async function runSeed(actorId) {
       title: 'Autonomous Drone Demo & Hands-on ROS2 Workshop',
       clubName: 'AASTU Robotics & AI Society',
       catName: 'Career/Workshop',
-      startDeltaHours: 48,
-      endDeltaHours: 52,
+      startDatetime: todayStart + 2 * 86400 + 14 * 3600,
+      endDatetime: todayStart + 2 * 86400 + 17 * 3600,
       location: 'Engineering Lab 3 & Main Stadium',
       status: 'approved',
       channelMessageId: 1043,
@@ -109,8 +183,8 @@ export async function runSeed(actorId) {
       title: 'Inter-Department Football Tournament Finals',
       clubName: 'AASTU Athletics & Sports Guild',
       catName: 'Sports',
-      startDeltaHours: 72,
-      endDeltaHours: 76,
+      startDatetime: todayStart + 4 * 86400 + 16 * 3600,
+      endDatetime: todayStart + 4 * 86400 + 18 * 3600,
       location: 'AASTU Central Sports Complex',
       status: 'approved',
       channelMessageId: 1044,
@@ -123,8 +197,8 @@ export async function runSeed(actorId) {
       title: 'Machine Learning for Embedded Systems Seminar',
       clubName: 'AASTU Software Development Club',
       catName: 'Academic',
-      startDeltaHours: 96,
-      endDeltaHours: 99,
+      startDatetime: todayStart + 5 * 86400 + 14 * 3600,
+      endDatetime: todayStart + 5 * 86400 + 16 * 3600,
       location: 'Auditorium Hall B',
       status: 'pending',
       channelMessageId: null,
@@ -142,8 +216,8 @@ export async function runSeed(actorId) {
         title: ev.title,
         clubId: clubMap.get(ev.clubName) || null,
         categoryId: catMap.get(ev.catName) || null,
-        startDatetime: now + ev.startDeltaHours * 3600,
-        endDatetime: now + ev.endDeltaHours * 3600,
+        startDatetime: ev.startDatetime,
+        endDatetime: ev.endDatetime,
         location: ev.location,
         status: ev.status,
         channelMessageId: ev.channelMessageId,
@@ -156,6 +230,7 @@ export async function runSeed(actorId) {
           file_ids: [],
           caption: ev.caption,
           is_forwarded: ev.isForwarded,
+          online: Boolean(ev.online),
         },
       }).run();
       logs.push(`+ Event: ${ev.title} (${ev.status})`);
