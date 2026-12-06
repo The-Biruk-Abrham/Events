@@ -38,6 +38,7 @@ export const SUBMISSION_STATES = {
   ANN_DATE_PROMPT: 'sub:ann_date_prompt',
   ANN_LINK_PROMPT: 'sub:ann_link_prompt',
   CONFIRM: 'sub:confirm',
+  SUBMITTING: 'sub:submitting',
   EDIT_FIELD: 'sub:edit_field',
 };
 

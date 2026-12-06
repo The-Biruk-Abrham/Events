@@ -265,6 +265,9 @@ export default {
     '⏳ *Submission Session Timed Out*\n\n' +
     'Your previous submission session expired after 1 hour of inactivity.\n' +
     'Use /submit to begin a new event submission.',
+  'submit.already_submitting': '⏳ Your submission is already being processed. Please wait.',
+  'submit.submit_failed_retry':
+    '⚠️ Could not save your submission right now. Your draft has been kept — please tap *✅ Confirm & Submit* again.',
 
   // Admin Review & Approval
   'admin.new_pending_header': '🔔 *NEW EVENT PENDING APPROVAL*\n────────────────────────────',
@@ -296,6 +299,7 @@ export default {
   'admin.retry_broadcast_btn': '🔄 Retry Channel Broadcast',
   'admin.retry_success': '✅ Successfully broadcasted to the public channel!',
   'admin.retry_failed': ({ error }) => `❌ Retry failed: ${error}`,
+  'admin.retry_failed_generic': '❌ Retry failed. Please check bot permissions in the channel and try again.',
 
   // Admin Edit In-Place
   'admin.edit_menu_title': '✏️ *Admin Edit Fields*\nChoose a field to update:',

@@ -3,11 +3,18 @@
 // Enforces permissions on mutations and uses atomic updates for race-condition safety.
 
 import { db } from 'sdk';
-import { eq, and, asc, gte, lt, sql } from 'sdk/db';
+import { eq, and, asc, gte, lt, isNull, sql } from 'sdk/db';
 import { events, categories, clubs } from '../../schema.js';
-import { canSubmit, canPublishDirectly } from '../auth.js';
+import { canSubmit, canPublishDirectly, isVerifiedRep } from '../auth.js';
 import { getTodayRange, getWeekRange, nowSec } from '../time.js';
 import { MAX_CUSTOM_NAME_LENGTH } from '../config.js';
+
+function userError(message, code = null) {
+  const err = new Error(message);
+  err.isUserFacing = true;
+  if (code) err.code = code;
+  return err;
+}
 
 export async function getCategories() {
   return await db.select().from(categories).orderBy(asc(categories.name)).all();
@@ -151,28 +158,35 @@ export async function createEvent(actorId, {
 }) {
   const allowed = await canSubmit(actorId);
   if (!allowed) {
-    throw new Error('Unauthorized: You are not registered as a verified club representative or administrator.');
+    throw userError('Unauthorized: You are not registered as a verified organizer representative or administrator.', 'UNAUTHORIZED');
   }
 
   const cleanTitle = (title || '').trim();
   if (!cleanTitle) {
-    throw new Error('Event title is required.');
+    throw userError('Event title is required.', 'VALIDATION');
   }
 
   if (!startDatetime || typeof startDatetime !== 'number') {
-    throw new Error('Valid startDatetime (unix timestamp integer) is required.');
+    throw userError('Valid startDatetime (unix timestamp integer) is required.', 'VALIDATION');
   }
 
   if (customClub && customClub.length > MAX_CUSTOM_NAME_LENGTH) {
-    throw new Error(`Custom club name exceeds ${MAX_CUSTOM_NAME_LENGTH} characters.`);
+    throw userError(`Custom organizer name exceeds ${MAX_CUSTOM_NAME_LENGTH} characters.`, 'VALIDATION');
   }
 
   if (customCategory && customCategory.length > MAX_CUSTOM_NAME_LENGTH) {
-    throw new Error(`Custom category name exceeds ${MAX_CUSTOM_NAME_LENGTH} characters.`);
+    throw userError(`Custom category name exceeds ${MAX_CUSTOM_NAME_LENGTH} characters.`, 'VALIDATION');
   }
 
   const now = nowSec();
   const directPublish = await canPublishDirectly(actorId);
+
+  if (clubId !== null && clubId !== undefined && clubId !== '' && !directPublish) {
+    const repForClub = await isVerifiedRep(actorId, Number(clubId));
+    if (!repForClub) {
+      throw userError('Unauthorized: You are not a verified representative for the selected organizer.', 'CLUB_FORBIDDEN');
+    }
+  }
 
   const status = directPublish ? 'approved' : 'pending';
   const approvedAt = directPublish ? now : null;
@@ -357,4 +371,92 @@ export async function setChannelMessageIds(actorId, eventId, channelMessageId, e
     .run();
 
   return await getEventById(eventId);
+}
+
+/**
+ * Reverts an event back to pending status (e.g. when channel broadcast fails).
+ */
+export async function revertEventToPending(actorId, eventId) {
+  const allowed = await canPublishDirectly(actorId);
+  if (!allowed) {
+    throw userError('Unauthorized: Only administrators can revert events.', 'UNAUTHORIZED');
+  }
+  await db.update(events)
+    .set({ status: 'pending', approvedAt: null, approvedBy: null })
+    .where(eq(events.id, Number(eventId)))
+    .run();
+  return await getEventById(eventId);
+}
+
+/**
+ * Atomically claims a pending, unposted event for broadcast retry.
+ * Throws ALREADY_HANDLED if already approved, rejected, or claimed, or NOT_FOUND if missing.
+ */
+export async function claimPendingBroadcastRetry(actorId, eventId) {
+  const allowed = await canPublishDirectly(actorId);
+  if (!allowed) {
+    throw userError('Unauthorized: Only administrators can retry broadcasts.', 'UNAUTHORIZED');
+  }
+
+  const numericId = Number(eventId);
+  const res = await db.update(events)
+    .set({ status: 'retrying', approvedBy: String(actorId) })
+    .where(and(eq(events.id, numericId), eq(events.status, 'pending'), isNull(events.channelMessageId)))
+    .run();
+
+  if (!res || res.rowsAffected === 0) {
+    const current = await getEventById(numericId);
+    if (!current) {
+      throw userError('Event not found.', 'NOT_FOUND');
+    }
+    throw userError('This submission has already been handled.', 'ALREADY_HANDLED');
+  }
+
+  return await getEventById(numericId);
+}
+
+/**
+ * Finalizes a successful broadcast retry by marking approved and persisting channel message IDs.
+ * If saving fails after channel post succeeded, retries saving once and logs without reverting to pending.
+ */
+export async function finalizeBroadcastRetry(actorId, eventId, channelMessageId, extraMessageId = null) {
+  const allowed = await canPublishDirectly(actorId);
+  if (!allowed) {
+    throw userError('Unauthorized: Only administrators can finalize broadcast retries.', 'UNAUTHORIZED');
+  }
+
+  const numericId = Number(eventId);
+  const now = nowSec();
+
+  async function save() {
+    const ev = await getEventById(numericId);
+    const raw = { ...(ev?.rawContent || ev?.raw_content || {}) };
+    if (extraMessageId) {
+      raw.channel_extra_message_id = extraMessageId;
+    }
+    await db.update(events)
+      .set({
+        status: 'approved',
+        approvedAt: now,
+        approvedBy: String(actorId),
+        channelMessageId: Number(channelMessageId),
+        rawContent: raw,
+      })
+      .where(eq(events.id, numericId))
+      .run();
+  }
+
+  try {
+    await save();
+  } catch (err) {
+    console.error('[events] First attempt to save channelMessageId after retry broadcast failed, retrying once:', err);
+    try {
+      await save();
+    } catch (retryErr) {
+      console.error('[events] Failed to persist channelMessageId after broadcast succeeded (NOT reverting to pending):', retryErr);
+      return null;
+    }
+  }
+
+  return await getEventById(numericId);
 }

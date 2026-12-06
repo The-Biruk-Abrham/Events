@@ -29,15 +29,21 @@ export async function getClubById(clubId) {
 
 export async function createClub(actorId, { name, categoryType = '', contactInfo = '' }) {
   if (!isOwner(actorId)) {
-    throw new Error('Unauthorized: Only the bot owner is permitted to register new clubs.');
+    const err = new Error('Unauthorized: Only the bot owner is permitted to register new organizers.');
+    err.isUserFacing = true;
+    throw err;
   }
 
   const cleanName = (name || '').trim();
   if (!cleanName) {
-    throw new Error('Club name cannot be blank.');
+    const err = new Error('Organizer name cannot be blank.');
+    err.isUserFacing = true;
+    throw err;
   }
   if (cleanName.length > 200) {
-    throw new Error('Club name is too long (maximum 200 characters).');
+    const err = new Error('Organizer name is too long (maximum 200 characters).');
+    err.isUserFacing = true;
+    throw err;
   }
 
   const now = nowSec();

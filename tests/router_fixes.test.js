@@ -1,0 +1,360 @@
+import { describe, it, beforeEach } from 'node:test';
+import assert from 'node:assert/strict';
+import { registerHooks } from 'node:module';
+
+// Shared in-memory fake DB and Bot API state accessed via globalThis.__fakeTg
+const state = {
+  tables: {
+    events: [],
+    clubs: [],
+    categories: [],
+    club_officers: [],
+    admins: [],
+    sessions: [],
+  },
+  nextId: { events: 1, clubs: 1, categories: 1, club_officers: 1, admins: 1 },
+  apiCalls: [],
+  failNextInsertEvents: null,
+  failNextUpdateEventsCount: 0,
+  failNextChannelSend: null,
+};
+globalThis.__fakeTg = state;
+
+function matchWhere(row, cond) {
+  if (!cond) return true;
+  if (cond.type === 'and') return cond.conds.every((c) => matchWhere(row, c));
+  if (cond.type === 'eq') return row[cond.col] === cond.val;
+  if (cond.type === 'isNull') return row[cond.col] === null || row[cond.col] === undefined;
+  return true;
+}
+
+const fakeSdkSource = `
+const state = globalThis.__fakeTg;
+function makeBuilder(op, table) {
+  const ctx = { op, table, whereCond: null, valuesObj: null, setObj: null, conflictSet: null };
+  const api = {
+    from(t) { ctx.table = String(t); return api; },
+    where(c) { ctx.whereCond = c; return api; },
+    orderBy() { return api; },
+    values(v) { ctx.valuesObj = v; return api; },
+    set(s) { ctx.setObj = s; return api; },
+    onConflictDoUpdate({ set }) { ctx.conflictSet = set; return api; },
+    returning() { return api; },
+    async all() {
+      return state.tables[ctx.table].filter((r) => match(r, ctx.whereCond)).map((r) => ({ ...r }));
+    },
+    async get() {
+      const found = state.tables[ctx.table].find((r) => match(r, ctx.whereCond));
+      return found ? { ...found } : null;
+    },
+    async run() {
+      const rows = state.tables[ctx.table];
+      if (ctx.op === 'insert') {
+        if (ctx.table === 'events' && state.failNextInsertEvents) {
+          const err = state.failNextInsertEvents;
+          state.failNextInsertEvents = null;
+          throw err;
+        }
+        if (ctx.table === 'sessions' && ctx.conflictSet) {
+          const idx = rows.findIndex((r) => r.userId === ctx.valuesObj.userId);
+          if (idx !== -1) {
+            rows[idx] = { ...rows[idx], ...ctx.conflictSet };
+            return [{ ...rows[idx] }];
+          }
+        }
+        const id = state.nextId[ctx.table] ? state.nextId[ctx.table]++ : undefined;
+        const row = id !== undefined ? { id, ...ctx.valuesObj } : { ...ctx.valuesObj };
+        rows.push(row);
+        return [{ ...row }];
+      }
+      if (ctx.op === 'update') {
+        if (ctx.table === 'events' && state.failNextUpdateEventsCount > 0) {
+          state.failNextUpdateEventsCount--;
+          throw new Error('SQLITE_BUSY: simulated update failure');
+        }
+        let affected = 0;
+        for (let i = 0; i < rows.length; i++) {
+          if (match(rows[i], ctx.whereCond)) {
+            rows[i] = { ...rows[i], ...ctx.setObj };
+            affected++;
+          }
+        }
+        return { rowsAffected: affected };
+      }
+      if (ctx.op === 'delete') {
+        let affected = 0;
+        for (let i = rows.length - 1; i >= 0; i--) {
+          if (match(rows[i], ctx.whereCond)) {
+            rows.splice(i, 1);
+            affected++;
+          }
+        }
+        return { rowsAffected: affected };
+      }
+      return { rowsAffected: 0 };
+    },
+  };
+  return api;
+}
+function match(row, cond) {
+  if (!cond) return true;
+  if (cond.type === 'and') return cond.conds.every((c) => match(row, c));
+  if (cond.type === 'eq') return row[cond.col] === cond.val;
+  if (cond.type === 'isNull') return row[cond.col] === null || row[cond.col] === undefined;
+  return true;
+}
+export const db = {
+  select: () => makeBuilder('select', null),
+  insert: (t) => makeBuilder('insert', String(t)),
+  update: (t) => makeBuilder('update', String(t)),
+  delete: (t) => makeBuilder('delete', String(t)),
+};
+export const api = new Proxy({}, {
+  get(_, method) {
+    return async (params) => {
+      state.apiCalls.push({ method, params });
+      if (method === 'sendMessage' && state.failNextChannelSend && String(params.chat_id).startsWith('-100')) {
+        const err = state.failNextChannelSend;
+        state.failNextChannelSend = null;
+        throw err;
+      }
+      return { message_id: 900 + state.apiCalls.length };
+    };
+  },
+});
+`;
+
+const fakeSdkDbSource = `
+export function table(name, cols) {
+  return name;
+}
+const colProxy = new Proxy({}, {
+  get(_, prop) {
+    const c = { primaryKey: () => c, autoIncrement: () => c, notNull: () => c, unique: () => c, default: () => c };
+    return c;
+  }
+});
+export const integer = () => colProxy;
+export const text = () => colProxy;
+export const boolean = () => colProxy;
+export const json = () => colProxy;
+export const index = () => ({ on: () => ({}) });
+export const eq = (col, val) => ({ type: 'eq', col, val });
+export const and = (...conds) => ({ type: 'and', conds });
+export const isNull = (col) => ({ type: 'isNull', col });
+export const asc = (col) => col;
+export const gte = () => ({});
+export const lt = () => ({});
+export const sql = () => ({});
+`;
+
+// Patch schema proxy keys so eq(events.id, ...) passes column JS key string
+const fakeSchemaPatch = `
+function makeTable(name, keys) {
+  const obj = new String(name);
+  for (const k of keys) obj[k] = k;
+  return obj;
+}
+export const categories = makeTable('categories', ['id', 'name', 'description', 'createdAt']);
+export const clubs = makeTable('clubs', ['id', 'name', 'categoryType', 'contactInfo', 'createdAt', 'updatedAt']);
+export const clubOfficers = makeTable('club_officers', ['id', 'clubId', 'telegramId', 'createdAt']);
+export const events = makeTable('events', [
+  'id', 'clubId', 'customClub', 'categoryId', 'customCategory', 'title', 'programType',
+  'startDatetime', 'endDatetime', 'deadlineDatetime', 'isOnline', 'linkUrl', 'linkKind',
+  'location', 'rawContent', 'status', 'recurring', 'recurrencePattern', 'channelMessageId',
+  'submittedAt', 'approvedAt', 'approvedBy',
+]);
+export const admins = makeTable('admins', ['id', 'telegramId', 'name', 'permissionLevel', 'isActive', 'createdAt']);
+export const sessions = makeTable('sessions', ['userId', 'state', 'data', 'updatedAt']);
+`;
+
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === 'sdk' || specifier === 'sdk/db' || specifier.endsWith('/tgcloud/schema.js') || specifier === '../schema.js' || specifier === '../../schema.js') {
+      return { shortCircuit: true, url: `fake://${specifier}` };
+    }
+    return nextResolve(specifier, context);
+  },
+  load(url, context, nextLoad) {
+    if (url === 'fake://sdk') {
+      return { shortCircuit: true, format: 'module', source: fakeSdkSource };
+    }
+    if (url === 'fake://sdk/db') {
+      return { shortCircuit: true, format: 'module', source: fakeSdkDbSource };
+    }
+    if (url.startsWith('fake://') && url.endsWith('schema.js')) {
+      return { shortCircuit: true, format: 'module', source: fakeSchemaPatch };
+    }
+    return nextLoad(url, context);
+  },
+});
+
+const { handleCallbackQueryUpdate } = await import('../tgcloud/lib/router.js');
+const { createEvent, finalizeBroadcastRetry } = await import('../tgcloud/lib/services/events.js');
+const { SUBMISSION_STATES } = await import('../tgcloud/lib/state_machine.js');
+
+function resetDb() {
+  state.tables = {
+    events: [],
+    clubs: [
+      { id: 1, name: 'Allowed Club', categoryType: 'club', contactInfo: '', createdAt: 1, updatedAt: 1 },
+      { id: 99, name: 'Other Club', categoryType: 'club', contactInfo: '', createdAt: 1, updatedAt: 1 },
+    ],
+    categories: [{ id: 1, name: 'Academic', description: '', createdAt: 1 }],
+    club_officers: [{ id: 1, clubId: 1, telegramId: 5001, createdAt: 1 }],
+    admins: [{ id: 1, telegramId: 6001, name: 'Mod', permissionLevel: 'admin', isActive: true, createdAt: 1 }],
+    sessions: [],
+  };
+  state.nextId = { events: 1, clubs: 3, categories: 2, club_officers: 2, admins: 2 };
+  state.apiCalls = [];
+  state.failNextInsertEvents = null;
+  state.failNextUpdateEventsCount = 0;
+  state.failNextChannelSend = null;
+}
+
+function makeQuery(userId, data) {
+  return {
+    id: `q_${Math.random()}`,
+    from: { id: userId, first_name: 'Tester', username: 'tester' },
+    message: { message_id: 50, chat: { id: userId, type: 'private' }, text: 'msg' },
+    data,
+  };
+}
+
+describe('Router & Service Bug Fixes (Fake SDK)', () => {
+  beforeEach(resetDb);
+
+  it('1. Keeps draft in CONFIRM on createEvent failure, avoids leaking raw err.message, and prevents double-submit', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const draft = {
+      program_type: 'event',
+      title: 'Draft Safety Event',
+      club: 1,
+      club_name: 'Allowed Club',
+      category: 1,
+      category_name: 'Academic',
+      start_datetime: now + 3600,
+      location: 'Hall A',
+      raw_content: { media_type: 'text', caption: 'Test' },
+    };
+    state.tables.sessions.push({ userId: 5001, state: SUBMISSION_STATES.CONFIRM, data: draft, updatedAt: now });
+
+    // Simulate internal DB error on first Confirm tap
+    state.failNextInsertEvents = new Error('SQLITE_ERROR: secret internal details');
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:c'), {});
+
+    // Session must be restored to CONFIRM with draft intact
+    const sessAfterFail = state.tables.sessions.find((s) => s.userId === 5001);
+    assert.equal(sessAfterFail.state, SUBMISSION_STATES.CONFIRM);
+    assert.equal(sessAfterFail.data.title, 'Draft Safety Event');
+    assert.equal(state.tables.events.length, 0);
+
+    // User-facing message must NOT contain raw SQLITE_ERROR
+    const editCall = state.apiCalls.find((c) => c.method === 'editMessageText');
+    assert.ok(editCall);
+    assert.doesNotMatch(editCall.params.text, /SQLITE_ERROR|secret internal/);
+    assert.match(editCall.params.text, /draft has been kept/i);
+
+    // Retry Confirm tap succeeds and clears session
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:c'), {});
+    assert.equal(state.tables.events.length, 1);
+    assert.equal(state.tables.sessions.find((s) => s.userId === 5001), undefined);
+
+    // Double-tap while SUBMITTING is blocked
+    state.tables.sessions.push({ userId: 5001, state: SUBMISSION_STATES.SUBMITTING, data: draft, updatedAt: now });
+    state.apiCalls = [];
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:c'), {});
+    const ackCall = state.apiCalls.find((c) => c.method === 'answerCallbackQuery');
+    assert.equal(ackCall.params.show_alert, true);
+    assert.match(ackCall.params.text, /already being processed/i);
+    assert.equal(state.tables.events.length, 1);
+  });
+
+  it('3. adm:retry:<id> claims atomically, rejects already-handled with single ack, and never reverts after post succeeds', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    state.tables.events.push({
+      id: 1,
+      title: 'Pending Broadcast Event',
+      programType: 'event',
+      clubId: 1,
+      categoryId: 1,
+      startDatetime: now + 3600,
+      location: 'Main Hall',
+      status: 'pending',
+      channelMessageId: null,
+      submittedAt: now,
+      rawContent: { media_type: 'text', caption: 'Hello' },
+    });
+
+    // Successful retry
+    await handleCallbackQueryUpdate(makeQuery(6001, 'adm:retry:1'), {});
+    const ackCalls = state.apiCalls.filter((c) => c.method === 'answerCallbackQuery');
+    assert.equal(ackCalls.length, 1);
+    assert.equal(state.tables.events[0].status, 'approved');
+    assert.ok(state.tables.events[0].channelMessageId);
+
+    // Second tap on already approved event -> alert, no second channel post
+    const callsBefore = state.apiCalls.length;
+    await handleCallbackQueryUpdate(makeQuery(6001, 'adm:retry:1'), {});
+    const newCalls = state.apiCalls.slice(callsBefore);
+    assert.equal(newCalls.filter((c) => c.method === 'answerCallbackQuery').length, 1);
+    assert.equal(newCalls[0].params.show_alert, true);
+    assert.match(newCalls[0].params.text, /already been reviewed/i);
+    assert.equal(newCalls.filter((c) => c.method === 'sendMessage').length, 0);
+
+    // If saving channelMessageId fails once after post succeeded, finalizeBroadcastRetry retries and does NOT revert to pending
+    state.tables.events.push({
+      id: 2,
+      title: 'Save Retry Event',
+      status: 'retrying',
+      channelMessageId: null,
+      rawContent: {},
+    });
+    state.failNextUpdateEventsCount = 1;
+    const saved = await finalizeBroadcastRetry(6001, 2, 888, null);
+    assert.equal(saved.status, 'approved');
+    assert.equal(saved.channelMessageId, 888);
+
+    // Even if both save attempts fail, status is NOT reverted to pending
+    state.tables.events.push({
+      id: 3,
+      title: 'Save Fail Event',
+      status: 'retrying',
+      channelMessageId: null,
+      rawContent: {},
+    });
+    state.failNextUpdateEventsCount = 5;
+    const resNull = await finalizeBroadcastRetry(6001, 3, 999, null);
+    assert.equal(resNull, null);
+    assert.notEqual(state.tables.events.find((e) => e.id === 3).status, 'pending');
+  });
+
+  it('4. Enforces club ownership in createEvent and sub:clb, and rejects stale sub:* callbacks', async () => {
+    const now = Math.floor(Date.now() / 1000);
+
+    // Rep 5001 belongs to club 1, NOT club 99
+    await assert.rejects(
+      () => createEvent(5001, { title: 'Sneaky Event', clubId: 99, startDatetime: now + 3600 }),
+      (err) => err.code === 'CLUB_FORBIDDEN' && err.isUserFacing === true
+    );
+
+    // Admin 6001 CAN submit for club 99
+    const adminCreated = await createEvent(6001, { title: 'Admin Event', clubId: 99, startDatetime: now + 3600 });
+    assert.equal(adminCreated.clubId, 99);
+
+    // sub:clb:99 rejected for rep 5001
+    state.tables.sessions.push({ userId: 5001, state: SUBMISSION_STATES.CLUB, data: {}, updatedAt: now });
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:clb:99'), {});
+    const denyAck = state.apiCalls.find((c) => c.method === 'answerCallbackQuery');
+    assert.equal(denyAck.params.show_alert, true);
+    assert.match(denyAck.params.text, /Access Denied/i);
+
+    // Stale sub:wh:online when session is in CONFIRM
+    state.apiCalls = [];
+    state.tables.sessions[0].state = SUBMISSION_STATES.CONFIRM;
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:wh:online'), {});
+    const staleAck = state.apiCalls.find((c) => c.method === 'answerCallbackQuery');
+    assert.equal(staleAck.params.show_alert, true);
+    assert.match(staleAck.params.text, /expired/i);
+  });
+});

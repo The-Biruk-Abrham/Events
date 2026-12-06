@@ -55,6 +55,9 @@ import {
   rejectEvent,
   updateEventFields,
   setChannelMessageIds,
+  revertEventToPending,
+  claimPendingBroadcastRetry,
+  finalizeBroadcastRetry,
 } from './services/events.js';
 import { getClubs, getClubById, createClub } from './services/clubs.js';
 import {
@@ -110,6 +113,17 @@ import {
   addisToUnixSec,
   getAddisComponents,
 } from './time.js';
+
+/**
+ * Logs full error details and returns a safe, user-facing message without leaking internals.
+ */
+function formatUserError(err, fallbackKey = 'common.error_occurred') {
+  console.error('[router] Error:', err);
+  if (err?.isUserFacing && err.message) {
+    return `⚠️ ${safeEscape(err.message)}`;
+  }
+  return t(fallbackKey, 'en');
+}
 
 /**
  * Renders and sends/edits the submission preview screen.
@@ -889,7 +903,7 @@ export async function handleMessageUpdate(message, ctx) {
         });
         await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown' });
       } catch (err) {
-        await api.sendMessage({ chat_id: chatId, text: `⚠️ ${err.message}` });
+        await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
       }
       return;
     }
@@ -912,7 +926,7 @@ export async function handleMessageUpdate(message, ctx) {
         });
         await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown' });
       } catch (err) {
-        await api.sendMessage({ chat_id: chatId, text: `⚠️ ${err.message}` });
+        await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
       }
       return;
     }
@@ -950,7 +964,7 @@ export async function handleMessageUpdate(message, ctx) {
         });
         await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown' });
       } catch (err) {
-        await api.sendMessage({ chat_id: chatId, text: `⚠️ ${err.message}` });
+        await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
       }
       return;
     }
@@ -995,7 +1009,7 @@ export async function handleMessageUpdate(message, ctx) {
           parse_mode: 'Markdown',
         });
       } catch (err) {
-        await api.sendMessage({ chat_id: chatId, text: `⚠️ ${err.message}` });
+        await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
       }
       return;
     }
@@ -1651,6 +1665,11 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const session = await getSession(userId);
     const draft = session?.data || {};
 
+    const failStaleSub = async () => {
+      await ack(t('dp.expired', 'en'), true);
+      await safeEditQueryMessage(query, t('dp.expired', 'en'));
+    };
+
     if (data === 'sub:x') {
       await ack();
       await clearSession(userId);
@@ -1662,6 +1681,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     }
 
     if (data.startsWith('sub:pt:')) {
+      if (!session || session.state !== SUBMISSION_STATES.PROGRAM_TYPE) {
+        return await failStaleSub();
+      }
       await ack();
       const pType = data.split(':')[2];
       const validType = ['event', 'opportunity', 'announcement'].includes(pType) ? pType : 'event';
@@ -1675,19 +1697,36 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     }
 
     if (data === 'sub:c') {
-      await ack();
+      if (!session) {
+        return await failStaleSub();
+      }
+      if (session.state === SUBMISSION_STATES.SUBMITTING) {
+        await ack(t('submit.already_submitting', 'en'), true);
+        return;
+      }
+      if (session.state !== SUBMISSION_STATES.CONFIRM) {
+        return await failStaleSub();
+      }
+
       const pType = draft.program_type || 'event';
       const startDt = draft.start_datetime || (pType !== 'event' ? nowSec() : null);
       if (!draft.title || !startDt) {
-        await safeEditQueryMessage(query, '⚠️ Submission session incomplete or expired. Use /submit to start again.');
+        await ack(t('dp.expired', 'en'), true);
+        await safeEditQueryMessage(query, t('dp.expired', 'en'));
         await clearSession(userId);
         return;
       }
 
-      await clearSession(userId); // Clear session to prevent double submission
+      const claimed = await transitionSession(userId, SUBMISSION_STATES.CONFIRM, SUBMISSION_STATES.SUBMITTING, draft);
+      if (!claimed) {
+        await ack(t('submit.already_submitting', 'en'), true);
+        return;
+      }
+      await ack();
 
+      let created;
       try {
-        const created = await createEvent(userId, {
+        created = await createEvent(userId, {
           title: draft.title,
           programType: pType,
           clubId: draft.club,
@@ -1703,101 +1742,105 @@ export async function handleCallbackQueryUpdate(query, ctx) {
           location: draft.location || '',
           rawContent: draft.raw_content || {},
         });
-
-        if (created.status === 'approved') {
-          // Direct publish flow
-          let broadcastRes = null;
-          let broadcastError = null;
-
-          if (!isConfigured(CHANNEL_ID)) {
-            broadcastError = new Error('Public channel ID (CHANNEL_ID) is not configured.');
-          } else {
-            try {
-              broadcastRes = await broadcastEventToChannel({
-                api,
-                event: created,
-                channelId: CHANNEL_ID,
-              });
-              if (broadcastRes?.channelMessageId) {
-                await setChannelMessageIds(userId, created.id, broadcastRes.channelMessageId, broadcastRes.channelExtraMessageId);
-              }
-            } catch (bErr) {
-              broadcastError = bErr;
-              console.error('[router] Direct publish broadcast error:', bErr);
-            }
-          }
-
-          if (broadcastError) {
-            // Failed broadcast:
-            // 1. Never leave event approved but unposted: revert status to pending
-            await db.update(events)
-              .set({ status: 'pending', approvedAt: null, approvedBy: null })
-              .where(eq(events.id, created.id))
-              .run();
-
-            // 2. Alert the admin group with retry button
-            if (isConfigured(ADMIN_GROUP_ID)) {
-              try {
-                const retryKb = buildRetryBroadcastKeyboard(created.id);
-                await api.sendMessage({
-                  chat_id: ADMIN_GROUP_ID,
-                  text: t('admin.broadcast_failed_alert', 'en', {
-                    title: safeEscape(created.title),
-                    error: safeEscape(broadcastError.message || String(broadcastError)),
-                  }),
-                  parse_mode: 'Markdown',
-                  reply_markup: retryKb,
-                });
-              } catch (e) {
-                console.warn('[router] Failed to alert admin group of direct publish broadcast failure:', e);
-              }
-            } else {
-              console.warn('[router] ADMIN_GROUP_ID is not configured, cannot send failure alert.');
-            }
-
-            // 3. Inform the submitter
-            await safeEditQueryMessage(query, t('admin.broadcast_failed_dm', 'en', { title: safeEscape(created.title) }));
-            return;
-          }
-
-          // Direct publish succeeded: One-line info log to Admin Group
-          if (isConfigured(ADMIN_GROUP_ID)) {
-            try {
-              const actorDisplay = user.first_name || user.username || String(userId);
-              const logMsg = t('submit.admin_log_direct', 'en', {
-                title: safeEscape(created.title),
-                author: safeEscape(isOwner(userId) ? `${actorDisplay} (Owner)` : `${actorDisplay} (Admin)`),
-              });
-              await api.sendMessage({ chat_id: ADMIN_GROUP_ID, text: logMsg, parse_mode: 'Markdown' });
-            } catch (e) {
-              console.warn('[router] Failed to log direct publish to admin group:', e);
-            }
-          }
-
-          await safeEditQueryMessage(query, t('submit.direct_published_success', 'en', { title: safeEscape(created.title) }));
-        } else {
-          // Club Representative approval queue flow
-          await safeEditQueryMessage(query, t('submit.submitted_success', 'en', { title: safeEscape(created.title) }));
-          // Send notification card to Admin Group
-          await sendAdminPendingNotification(created);
-        }
       } catch (err) {
         console.error('[router] Event submission error:', err);
-        await safeEditQueryMessage(query, `⚠️ Failed to submit event: ${err.message}`);
+        await setSession(userId, SUBMISSION_STATES.CONFIRM, draft);
+        const msg = formatUserError(err, 'submit.submit_failed_retry');
+        await safeEditQueryMessage(query, msg, buildSubmissionConfirmKeyboard(pType), 'Markdown', { disableLinkPreview: true });
+        return;
+      }
+
+      await clearSession(userId);
+
+      if (created.status === 'approved') {
+        // Direct publish flow
+        let broadcastRes = null;
+        let broadcastError = null;
+
+        if (!isConfigured(CHANNEL_ID)) {
+          broadcastError = new Error('Public channel ID (CHANNEL_ID) is not configured.');
+        } else {
+          try {
+            broadcastRes = await broadcastEventToChannel({
+              api,
+              event: created,
+              channelId: CHANNEL_ID,
+            });
+            if (broadcastRes?.channelMessageId) {
+              await setChannelMessageIds(userId, created.id, broadcastRes.channelMessageId, broadcastRes.channelExtraMessageId);
+            }
+          } catch (bErr) {
+            broadcastError = bErr;
+            console.error('[router] Direct publish broadcast error:', bErr);
+          }
+        }
+
+        if (broadcastError) {
+          await revertEventToPending(userId, created.id);
+
+          if (isConfigured(ADMIN_GROUP_ID)) {
+            try {
+              const retryKb = buildRetryBroadcastKeyboard(created.id);
+              await api.sendMessage({
+                chat_id: ADMIN_GROUP_ID,
+                text: t('admin.broadcast_failed_alert', 'en', {
+                  title: safeEscape(created.title),
+                  error: 'Broadcast failed (check bot channel permissions)',
+                }),
+                parse_mode: 'Markdown',
+                reply_markup: retryKb,
+              });
+            } catch (e) {
+              console.warn('[router] Failed to alert admin group of direct publish broadcast failure:', e);
+            }
+          } else {
+            console.warn('[router] ADMIN_GROUP_ID is not configured, cannot send failure alert.');
+          }
+
+          await safeEditQueryMessage(query, t('admin.broadcast_failed_dm', 'en', { title: safeEscape(created.title) }));
+          return;
+        }
+
+        if (isConfigured(ADMIN_GROUP_ID)) {
+          try {
+            const actorDisplay = user.first_name || user.username || String(userId);
+            const logMsg = t('submit.admin_log_direct', 'en', {
+              title: safeEscape(created.title),
+              author: safeEscape(isOwner(userId) ? `${actorDisplay} (Owner)` : `${actorDisplay} (Admin)`),
+            });
+            await api.sendMessage({ chat_id: ADMIN_GROUP_ID, text: logMsg, parse_mode: 'Markdown' });
+          } catch (e) {
+            console.warn('[router] Failed to log direct publish to admin group:', e);
+          }
+        }
+
+        await safeEditQueryMessage(query, t('submit.direct_published_success', 'en', { title: safeEscape(created.title) }));
+      } else {
+        await safeEditQueryMessage(query, t('submit.submitted_success', 'en', { title: safeEscape(created.title) }));
+        await sendAdminPendingNotification(created);
       }
       return;
     }
 
     if (data.startsWith('sub:clb:')) {
-      await ack();
+      if (!session || session.state !== SUBMISSION_STATES.CLUB) {
+        return await failStaleSub();
+      }
       const clubParam = data.split(':')[2];
       if (clubParam === 'oth') {
+        await ack();
         await setSession(userId, SUBMISSION_STATES.CUSTOM_CLUB, draft);
         await safeEditQueryMessage(query, t('submit.step_custom_club_prompt', 'en'));
         return;
       }
 
       const clubId = parseInt(clubParam, 10);
+      const allowedClub = (await canPublishDirectly(userId)) || (await isVerifiedRep(userId, clubId));
+      if (!allowedClub) {
+        await ack(t('common.access_denied', 'en'), true);
+        return;
+      }
+      await ack();
       const club = await getClubById(clubId);
       const updatedDraft = {
         ...draft,
@@ -1832,6 +1875,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     }
 
     if (data.startsWith('sub:cat:')) {
+      if (!session || session.state !== SUBMISSION_STATES.CATEGORY) {
+        return await failStaleSub();
+      }
       await ack();
       const catParam = data.split(':')[2];
       if (catParam === 'oth') {
@@ -1863,6 +1909,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     }
 
     if (data.startsWith('sub:wh:')) {
+      if (!session || session.state !== SUBMISSION_STATES.WHERE) {
+        return await failStaleSub();
+      }
       await ack();
       const choice = data.split(':')[2];
       const res = applyWhereChoice(draft, choice);
@@ -1876,6 +1925,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     }
 
     if (data.startsWith('sub:lk:')) {
+      if (!session || session.state !== SUBMISSION_STATES.LINK_KIND) {
+        return await failStaleSub();
+      }
       await ack();
       const kind = data.split(':')[2];
       const res = applyLinkKind(draft, kind);
@@ -1893,6 +1945,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     }
 
     if (data.startsWith('sub:reg:')) {
+      if (!session || session.state !== SUBMISSION_STATES.NEEDS_REG) {
+        return await failStaleSub();
+      }
       await ack();
       const ans = data.split(':')[2];
       if (ans === 'yes') {
@@ -1906,6 +1961,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     }
 
     if (data.startsWith('sub:rd:')) {
+      if (!session || session.state !== SUBMISSION_STATES.REG_DEADLINE_PROMPT) {
+        return await failStaleSub();
+      }
       await ack();
       const ans = data.split(':')[2];
       if (ans === 'yes') {
@@ -1918,6 +1976,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     }
 
     if (data.startsWith('sub:op:')) {
+      if (!session || session.state !== SUBMISSION_STATES.OPENS_ON_PROMPT) {
+        return await failStaleSub();
+      }
       await ack();
       const ans = data.split(':')[2];
       if (ans === 'yes') {
@@ -1931,6 +1992,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     }
 
     if (data.startsWith('sub:ad:')) {
+      if (!session || session.state !== SUBMISSION_STATES.ANN_DATE_PROMPT) {
+        return await failStaleSub();
+      }
       await ack();
       const ans = data.split(':')[2];
       if (ans === 'yes') {
@@ -1948,6 +2012,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     }
 
     if (data.startsWith('sub:al:')) {
+      if (!session || session.state !== SUBMISSION_STATES.ANN_LINK_PROMPT) {
+        return await failStaleSub();
+      }
       await ack();
       const ans = data.split(':')[2];
       if (ans === 'yes') {
@@ -1961,6 +2028,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     }
 
     if (data.startsWith('sub:e:')) {
+      if (!session || session.state !== SUBMISSION_STATES.CONFIRM) {
+        return await failStaleSub();
+      }
       await ack();
       const field = data.split(':')[2];
       const updatedDraft = { ...draft, editing_from_preview: true, editing_field: field };
@@ -2227,7 +2297,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
           await ack(t('admin.already_processed', 'en'), true);
           return;
         }
-        await ack(`⚠️ ${err.message}`, true);
+        await ack(formatUserError(err), true);
         return;
       }
 
@@ -2335,7 +2405,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
           await ack(t('admin.already_processed', 'en'), true);
           return;
         }
-        await ack(`⚠️ ${err.message}`, true);
+        await ack(formatUserError(err), true);
         return;
       }
 
@@ -2408,57 +2478,63 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     }
 
     if (data.startsWith('adm:retry:')) {
-      await ack();
       const eventId = parseInt(data.split(':')[2], 10);
-      const ev = await getEventById(eventId);
-      if (!ev) {
-        await ack('Event not found', true);
-        return;
-      }
-
       if (!isConfigured(CHANNEL_ID)) {
-        await safeEditQueryMessage(query, t('admin.retry_failed', 'en', { error: 'Public channel ID (CHANNEL_ID) is not configured.' }), buildRetryBroadcastKeyboard(eventId));
+        await ack(t('config.channel_not_configured', 'en'), true);
         return;
       }
 
+      let claimedEv;
       try {
-        const res = await broadcastEventToChannel({
+        claimedEv = await claimPendingBroadcastRetry(userId, eventId);
+      } catch (err) {
+        if (err.code === 'NOT_FOUND') {
+          await ack(t('common.not_found', 'en'), true);
+          return;
+        }
+        if (err.code === 'ALREADY_HANDLED') {
+          await ack(t('admin.already_processed', 'en'), true);
+          return;
+        }
+        console.error('[router] Retry claim error:', err);
+        await ack(t('common.error_occurred', 'en'), true);
+        return;
+      }
+
+      await ack();
+
+      let res;
+      try {
+        res = await broadcastEventToChannel({
           api,
-          event: ev,
+          event: claimedEv,
           channelId: CHANNEL_ID,
         });
-
-        // Broadcast succeeded: approve event atomically and save channelMessageId
-        const now = nowSec();
-        await db.update(events)
-          .set({
-            status: 'approved',
-            approvedAt: now,
-            approvedBy: String(userId),
-            channelMessageId: res.channelMessageId,
-          })
-          .where(eq(events.id, ev.id))
-          .run();
-
-        if (res?.channelExtraMessageId) {
-          await setChannelMessageIds(userId, ev.id, res.channelMessageId, res.channelExtraMessageId);
-        }
-
-        const raw = ev.raw_content || ev.rawContent || {};
-        if (raw.submitter_telegram_id) {
-          try {
-            await api.sendMessage({
-              chat_id: raw.submitter_telegram_id,
-              text: t('admin.submitter_approved_dm', 'en', { title: safeEscape(ev.title) }),
-              parse_mode: 'Markdown',
-            });
-          } catch (e) {}
-        }
-
-        await safeEditQueryMessage(query, t('admin.retry_success', 'en'));
       } catch (err) {
-        await safeEditQueryMessage(query, t('admin.retry_failed', 'en', { error: safeEscape(err.message) }), buildRetryBroadcastKeyboard(eventId));
+        console.error('[router] Retry broadcast failed:', err);
+        try {
+          await revertEventToPending(userId, eventId);
+        } catch (revErr) {
+          console.error('[router] Failed to revert event to pending after failed retry:', revErr);
+        }
+        await safeEditQueryMessage(query, t('admin.retry_failed_generic', 'en'), buildRetryBroadcastKeyboard(eventId));
+        return;
       }
+
+      await finalizeBroadcastRetry(userId, claimedEv.id, res.channelMessageId, res.channelExtraMessageId);
+
+      const raw = claimedEv.raw_content || claimedEv.rawContent || {};
+      if (raw.submitter_telegram_id) {
+        try {
+          await api.sendMessage({
+            chat_id: raw.submitter_telegram_id,
+            text: t('admin.submitter_approved_dm', 'en', { title: safeEscape(claimedEv.title) }),
+            parse_mode: 'Markdown',
+          });
+        } catch (e) {}
+      }
+
+      await safeEditQueryMessage(query, t('admin.retry_success', 'en'));
       return;
     }
   }
@@ -2559,7 +2635,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         });
         await safeEditQueryMessage(query, reply);
       } catch (err) {
-        await safeEditQueryMessage(query, `⚠️ ${err.message}`);
+        await safeEditQueryMessage(query, formatUserError(err));
       }
       return;
     }
@@ -2586,7 +2662,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
           });
           await safeEditQueryMessage(query, reply);
         } catch (err) {
-          await safeEditQueryMessage(query, `⚠️ ${err.message}`);
+          await safeEditQueryMessage(query, formatUserError(err));
         }
         return;
       }
@@ -2622,7 +2698,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         });
         await safeEditQueryMessage(query, reply);
       } catch (err) {
-        await safeEditQueryMessage(query, `⚠️ ${err.message}`);
+        await safeEditQueryMessage(query, formatUserError(err));
       }
       return;
     }
