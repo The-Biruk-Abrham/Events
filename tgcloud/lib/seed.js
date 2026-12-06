@@ -219,6 +219,7 @@ export async function runSeed(actorId) {
         startDatetime: ev.startDatetime,
         endDatetime: ev.endDatetime,
         location: ev.location,
+        isOnline: Boolean(ev.online),
         status: ev.status,
         channelMessageId: ev.channelMessageId,
         submittedAt: now,
