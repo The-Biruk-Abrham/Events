@@ -18,6 +18,9 @@ import {
   formatSingleEvent,
   formatTodayEvents,
   formatWeekEvents,
+  formatOnlineEvents,
+  formatDeadlineEvents,
+  formatOpportunityEvents,
   formatCategoryEvents,
   formatAdminPendingCard,
   safeEscape,
@@ -29,6 +32,12 @@ import {
   buildClubPickerKeyboard,
   buildSubmissionCategoryKeyboard,
   buildSubmissionConfirmKeyboard,
+  buildProgramTypeKeyboard,
+  buildWhereKeyboard,
+  buildLinkKindKeyboard,
+  buildYesSkipKeyboard,
+  buildOrgTypeKeyboard,
+  buildOpportunityCategoryKeyboard,
   buildAdminApprovalKeyboard,
   buildAdminEditFieldKeyboard,
   buildOwnerClubPickerKeyboard,
@@ -69,6 +78,9 @@ import {
   processExactMinuteInput,
   finalizePickedDateTime,
   applyEndDuration,
+  applyWhereChoice,
+  processLinkInput,
+  applyLinkKind,
   processLocationInput,
 } from './state_machine.js';
 import {
@@ -100,7 +112,26 @@ import {
 } from './time.js';
 
 /**
- * Opens or re-opens the inline date & time picker for start or end datetime.
+ * Renders and sends/edits the submission preview screen.
+ */
+async function showSubmissionPreview(draft, { editQuery = null, chatId = null } = {}) {
+  const preview = renderSubmissionPreview(draft, draft.is_direct_publish);
+  const kb = buildSubmissionConfirmKeyboard(draft.program_type || 'event');
+  if (editQuery) {
+    await safeEditQueryMessage(editQuery, preview, kb, 'Markdown', { disableLinkPreview: true });
+  } else if (chatId) {
+    await api.sendMessage({
+      chat_id: chatId,
+      text: preview,
+      parse_mode: 'Markdown',
+      link_preview_options: { is_disabled: true },
+      reply_markup: kb,
+    });
+  }
+}
+
+/**
+ * Opens or re-opens the inline date & time picker for start, end, deadline, or opens_on.
  */
 async function openDatePicker(userId, draft, { target = 'start', editQuery = null, chatId = null } = {}) {
   const nonce = generatePickerNonce();
@@ -113,12 +144,17 @@ async function openDatePicker(userId, draft, { target = 'start', editQuery = nul
   delete updatedDraft.picker_hour;
 
   await setSession(userId, SUBMISSION_STATES.PICK_DATE, updatedDraft);
-  const kb = buildQuickPickKeyboard({ nonce });
-  const prompt = target === 'end'
-    ? t('dp.prompt_pick_end_date', 'en', {
+  const allowEndOfDay = target === 'deadline' || target === 'opens_on';
+  const kb = buildQuickPickKeyboard({ nonce, allowEndOfDay });
+
+  let prompt = t('dp.prompt_pick_start_date', 'en');
+  if (target === 'end') {
+    prompt = t('dp.prompt_pick_end_date', 'en', {
       startConfirm: safeEscape(formatPickerConfirmation(draft.start_datetime)),
-    })
-    : t('dp.prompt_pick_start_date', 'en');
+    });
+  } else if (target === 'deadline') {
+    prompt = t('opp.deadline_prompt', 'en');
+  }
 
   if (editQuery) {
     await safeEditQueryMessage(editQuery, prompt, kb);
@@ -144,6 +180,17 @@ async function handleFinalizedDateTime(userId, res, originalDraft, { editQuery =
     return;
   }
 
+  if (res.error === 'deadline_in_past') {
+    const errText = t('opp.deadline_past', 'en');
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, errText);
+    } else if (chatId) {
+      await api.sendMessage({ chat_id: chatId, text: errText, parse_mode: 'Markdown' });
+    }
+    await openDatePicker(userId, originalDraft, { target: 'deadline', chatId });
+    return;
+  }
+
   if (res.nextState === SUBMISSION_STATES.PICK_END) {
     const nonce = generatePickerNonce();
     const endDraft = { ...res.draft, picker_nonce: nonce };
@@ -162,12 +209,49 @@ async function handleFinalizedDateTime(userId, res, originalDraft, { editQuery =
   await setSession(userId, res.nextState, res.draft);
 
   if (res.nextState === SUBMISSION_STATES.CONFIRM) {
-    const preview = renderSubmissionPreview(res.draft, res.draft.is_direct_publish);
-    const kb = buildSubmissionConfirmKeyboard();
+    await showSubmissionPreview(res.draft, { editQuery, chatId });
+    return;
+  }
+
+  if (res.nextState === SUBMISSION_STATES.WHERE) {
+    const kb = buildWhereKeyboard();
+    const prompt = t('where.prompt', 'en');
     if (editQuery) {
-      await safeEditQueryMessage(editQuery, preview, kb);
+      await safeEditQueryMessage(editQuery, prompt, kb);
     } else if (chatId) {
-      await api.sendMessage({ chat_id: chatId, text: preview, parse_mode: 'Markdown', reply_markup: kb });
+      await api.sendMessage({ chat_id: chatId, text: prompt, parse_mode: 'Markdown', reply_markup: kb });
+    }
+    return;
+  }
+
+  if (res.nextState === SUBMISSION_STATES.OPENS_ON_PROMPT) {
+    const kb = buildYesSkipKeyboard(t('opp.opens_yes', 'en'), 'sub:op:yes', t('opp.opens_skip', 'en'), 'sub:op:skip');
+    const prompt = t('opp.opens_prompt', 'en');
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, prompt, kb);
+    } else if (chatId) {
+      await api.sendMessage({ chat_id: chatId, text: prompt, parse_mode: 'Markdown', reply_markup: kb });
+    }
+    return;
+  }
+
+  if (res.nextState === SUBMISSION_STATES.LINK_URL) {
+    const prompt = t('link.prompt', 'en');
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, prompt);
+    } else if (chatId) {
+      await api.sendMessage({ chat_id: chatId, text: prompt, parse_mode: 'Markdown' });
+    }
+    return;
+  }
+
+  if (res.nextState === SUBMISSION_STATES.ANN_LINK_PROMPT) {
+    const kb = buildYesSkipKeyboard(t('ann.link_add', 'en'), 'sub:al:yes', t('ann.link_skip', 'en'), 'sub:al:skip');
+    const prompt = t('ann.link_prompt', 'en');
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, prompt, kb);
+    } else if (chatId) {
+      await api.sendMessage({ chat_id: chatId, text: prompt, parse_mode: 'Markdown', reply_markup: kb });
     }
     return;
   }
@@ -411,6 +495,9 @@ export async function handleMessageUpdate(message, ctx) {
         { command: 'start', description: 'Main menu and campus events overview' },
         { command: 'today', description: "View events happening today at AASTU" },
         { command: 'week', description: 'View the 7-day upcoming campus schedule' },
+        { command: 'online', description: 'View upcoming online events' },
+        { command: 'deadlines', description: 'View open deadlines & registrations' },
+        { command: 'opportunities', description: 'Browse open opportunities & sign-ups' },
         { command: 'events', description: 'Browse events filtered by category' },
         { command: 'submit', description: 'Submit a new club event (verified officers)' },
         { command: 'cancel', description: 'Cancel active action and return to main menu' },
@@ -522,6 +609,66 @@ export async function handleMessageUpdate(message, ctx) {
     return;
   }
 
+  // 7b. Online Events Command
+  if (text === '/online') {
+    const onlineEvents = await getEvents({ status: 'approved', range: 'online' });
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatOnlineEvents(onlineEvents, 1, 5);
+    const kb = buildPaginationKeyboard({
+      currentPage: 1,
+      totalPages,
+      prefix: 'p:online',
+      showMainMenu: true,
+      events: pageEvents,
+      startIdx,
+    });
+    await api.sendMessage({
+      chat_id: chatId,
+      text: formatted,
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: kb || undefined,
+    });
+    return;
+  }
+
+  // 7c. Deadlines Command
+  if (text === '/deadlines') {
+    const deadlineEvents = await getEvents({ status: 'approved', range: 'deadlines' });
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatDeadlineEvents(deadlineEvents, 1, 5);
+    const kb = buildPaginationKeyboard({
+      currentPage: 1,
+      totalPages,
+      prefix: 'p:deadlines',
+      showMainMenu: true,
+      events: pageEvents,
+      startIdx,
+    });
+    await api.sendMessage({
+      chat_id: chatId,
+      text: formatted,
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: kb || undefined,
+    });
+    return;
+  }
+
+  // 7d. Opportunities Command
+  if (text === '/opportunities') {
+    const categoriesList = await getCategories();
+    const kb = buildOpportunityCategoryKeyboard(categoriesList);
+    const oppEvents = await getEvents({ status: 'approved', range: 'opportunities' });
+    const { text: formatted } = formatOpportunityEvents('', oppEvents, 1, 5);
+    await api.sendMessage({
+      chat_id: chatId,
+      text: formatted,
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: kb,
+    });
+    return;
+  }
+
   // 8. Events Command (/events or /events <category>)
   if (text.startsWith('/events')) {
     const parts = text.split(/\s+/);
@@ -574,21 +721,16 @@ export async function handleMessageUpdate(message, ctx) {
     const verifiedClubs = await getClubsForOfficer(userId);
     const directPublish = await canPublishDirectly(userId);
 
-    await setSession(userId, SUBMISSION_STATES.CONTENT, {
+    await setSession(userId, SUBMISSION_STATES.PROGRAM_TYPE, {
       verified_clubs: verifiedClubs,
       is_direct_publish: directPublish,
     });
 
-    const cancelKb = {
-      inline_keyboard: [
-        [{ text: t('common.cancel', 'en'), callback_data: 'sub:x' }],
-      ],
-    };
     await api.sendMessage({
       chat_id: chatId,
-      text: t('submit.intro', 'en'),
+      text: t('ptype.prompt', 'en'),
       parse_mode: 'Markdown',
-      reply_markup: cancelKb,
+      reply_markup: buildProgramTypeKeyboard(),
     });
     return;
   }
@@ -778,28 +920,28 @@ export async function handleMessageUpdate(message, ctx) {
     if (state === OWNER_STATES.CREATE_CLUB_NAME) {
       const clubName = (message.text || '').trim();
       if (!clubName) {
-        await api.sendMessage({ chat_id: chatId, text: 'Please enter a valid club name:' });
+        await api.sendMessage({ chat_id: chatId, text: 'Please enter a valid organizer name:' });
         return;
       }
       if (clubName.length > 200) {
         await api.sendMessage({ chat_id: chatId, text: t('owner.club_name_too_long', 'en') });
         return;
       }
-      await setSession(userId, OWNER_STATES.CREATE_CLUB_GENRE, { name: clubName });
-      const kb = buildClubGenreKeyboard();
+      await setSession(userId, OWNER_STATES.CREATE_ORG_TYPE, { name: clubName });
       await api.sendMessage({
         chat_id: chatId,
-        text: t('owner.register_club_step2', 'en', { clubName: safeEscape(clubName) }),
+        text: t('owner.register_org_type_step', 'en', { clubName: safeEscape(clubName) }),
         parse_mode: 'Markdown',
-        reply_markup: kb,
+        reply_markup: buildOrgTypeKeyboard(),
       });
       return;
     }
 
     if (state === OWNER_STATES.CREATE_CLUB_GENRE) {
       const genre = (message.text || 'General').trim();
+      const finalCategoryType = data.orgType === 'office' ? 'office' : genre;
       try {
-        const created = await createClub(userId, { name: data.name, categoryType: genre });
+        const created = await createClub(userId, { name: data.name, categoryType: finalCategoryType });
         await clearSession(userId);
         const reply = t('owner.club_registered_success', 'en', {
           clubName: safeEscape(created.name),
@@ -898,9 +1040,15 @@ export async function handleMessageUpdate(message, ctx) {
       await setSession(userId, res.nextState, res.draft);
 
       if (res.nextState === SUBMISSION_STATES.CONFIRM) {
-        const preview = renderSubmissionPreview(res.draft, res.draft.is_direct_publish);
-        const kb = buildSubmissionConfirmKeyboard();
-        await api.sendMessage({ chat_id: chatId, text: preview, parse_mode: 'Markdown', reply_markup: kb });
+        await showSubmissionPreview(res.draft, { chatId });
+      } else if (res.nextState === SUBMISSION_STATES.CATEGORY && (res.draft.program_type || 'event') === 'announcement') {
+        await setSession(userId, SUBMISSION_STATES.ANN_DATE_PROMPT, res.draft);
+        await api.sendMessage({
+          chat_id: chatId,
+          text: t('ann.date_prompt', 'en'),
+          parse_mode: 'Markdown',
+          reply_markup: buildYesSkipKeyboard(t('ann.date_pick', 'en'), 'sub:ad:yes', t('ann.date_skip', 'en'), 'sub:ad:skip'),
+        });
       } else if (res.nextState === SUBMISSION_STATES.CATEGORY) {
         const cats = await getCategories();
         const kb = buildSubmissionCategoryKeyboard(cats);
@@ -927,9 +1075,15 @@ export async function handleMessageUpdate(message, ctx) {
       await setSession(userId, res.nextState, res.draft);
 
       if (res.nextState === SUBMISSION_STATES.CONFIRM) {
-        const preview = renderSubmissionPreview(res.draft, res.draft.is_direct_publish);
-        const kb = buildSubmissionConfirmKeyboard();
-        await api.sendMessage({ chat_id: chatId, text: preview, parse_mode: 'Markdown', reply_markup: kb });
+        await showSubmissionPreview(res.draft, { chatId });
+      } else if ((res.draft.program_type || 'event') === 'announcement') {
+        await setSession(userId, SUBMISSION_STATES.ANN_DATE_PROMPT, res.draft);
+        await api.sendMessage({
+          chat_id: chatId,
+          text: t('ann.date_prompt', 'en'),
+          parse_mode: 'Markdown',
+          reply_markup: buildYesSkipKeyboard(t('ann.date_pick', 'en'), 'sub:ad:yes', t('ann.date_skip', 'en'), 'sub:ad:skip'),
+        });
       } else {
         const cats = await getCategories();
         const kb = buildSubmissionCategoryKeyboard(cats);
@@ -952,11 +1106,10 @@ export async function handleMessageUpdate(message, ctx) {
       await setSession(userId, res.nextState, res.draft);
 
       if (res.nextState === SUBMISSION_STATES.CONFIRM) {
-        const preview = renderSubmissionPreview(res.draft, res.draft.is_direct_publish);
-        const kb = buildSubmissionConfirmKeyboard();
-        await api.sendMessage({ chat_id: chatId, text: preview, parse_mode: 'Markdown', reply_markup: kb });
+        await showSubmissionPreview(res.draft, { chatId });
       } else {
-        await openDatePicker(userId, res.draft, { target: 'start', chatId });
+        const target = (res.draft.program_type || 'event') === 'opportunity' ? 'deadline' : 'start';
+        await openDatePicker(userId, res.draft, { target, chatId });
       }
       return;
     }
@@ -1005,14 +1158,45 @@ export async function handleMessageUpdate(message, ctx) {
         return;
       }
       await setSession(userId, res.nextState, res.draft);
-      const preview = renderSubmissionPreview(res.draft, res.draft.is_direct_publish);
-      const kb = buildSubmissionConfirmKeyboard();
-      await api.sendMessage({
-        chat_id: chatId,
-        text: preview,
-        parse_mode: 'Markdown',
-        reply_markup: kb,
-      });
+      if (res.nextState === SUBMISSION_STATES.CONFIRM) {
+        await showSubmissionPreview(res.draft, { chatId });
+      } else if (res.nextState === SUBMISSION_STATES.LINK_URL) {
+        await api.sendMessage({ chat_id: chatId, text: t('link.prompt', 'en'), parse_mode: 'Markdown' });
+      } else if (res.nextState === SUBMISSION_STATES.NEEDS_REG) {
+        await api.sendMessage({
+          chat_id: chatId,
+          text: t('reg.prompt', 'en'),
+          parse_mode: 'Markdown',
+          reply_markup: buildYesSkipKeyboard(t('reg.yes', 'en'), 'sub:reg:yes', t('reg.no', 'en'), 'sub:reg:no'),
+        });
+      }
+      return;
+    }
+
+    if (state === SUBMISSION_STATES.LINK_URL || state === SUBMISSION_STATES.REG_LINK) {
+      const res = processLinkInput(data, message.text);
+      if (res.error === 'invalid_url') {
+        await api.sendMessage({ chat_id: chatId, text: t('link.invalid', 'en'), parse_mode: 'Markdown' });
+        return;
+      }
+      await setSession(userId, res.nextState, res.draft);
+      if (res.nextState === SUBMISSION_STATES.CONFIRM) {
+        await showSubmissionPreview(res.draft, { chatId });
+      } else if (res.nextState === SUBMISSION_STATES.REG_DEADLINE_PROMPT) {
+        await api.sendMessage({
+          chat_id: chatId,
+          text: t('reg.deadline_prompt', 'en'),
+          parse_mode: 'Markdown',
+          reply_markup: buildYesSkipKeyboard(t('reg.deadline_pick', 'en'), 'sub:rd:yes', t('reg.deadline_skip', 'en'), 'sub:rd:skip'),
+        });
+      } else if (res.nextState === SUBMISSION_STATES.LINK_KIND) {
+        await api.sendMessage({
+          chat_id: chatId,
+          text: t('link.kind_prompt', 'en'),
+          parse_mode: 'Markdown',
+          reply_markup: buildLinkKindKeyboard(),
+        });
+      }
       return;
     }
 
@@ -1049,9 +1233,26 @@ export async function handleMessageUpdate(message, ctx) {
           return;
         }
         await setSession(userId, SUBMISSION_STATES.CONFIRM, res.draft);
-        const preview = renderSubmissionPreview(res.draft, res.draft.is_direct_publish);
-        const kb = buildSubmissionConfirmKeyboard();
-        await api.sendMessage({ chat_id: chatId, text: preview, parse_mode: 'Markdown', reply_markup: kb });
+        await showSubmissionPreview(res.draft, { chatId });
+        return;
+      }
+      if (field === 'lnk') {
+        const res = processLinkInput(data, message.text);
+        if (res.error === 'invalid_url') {
+          await api.sendMessage({ chat_id: chatId, text: t('link.invalid', 'en'), parse_mode: 'Markdown' });
+          return;
+        }
+        await setSession(userId, res.nextState, res.draft);
+        if (res.nextState === SUBMISSION_STATES.CONFIRM) {
+          await showSubmissionPreview(res.draft, { chatId });
+        } else {
+          await api.sendMessage({
+            chat_id: chatId,
+            text: t('link.kind_prompt', 'en'),
+            parse_mode: 'Markdown',
+            reply_markup: buildLinkKindKeyboard(),
+          });
+        }
         return;
       }
     }
@@ -1229,6 +1430,127 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     return;
   }
 
+  if (data === 'btn:online') {
+    await ack();
+    const onlineEvents = await getEvents({ status: 'approved', range: 'online' });
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatOnlineEvents(onlineEvents, 1, 5);
+    const kb = buildPaginationKeyboard({
+      currentPage: 1,
+      totalPages,
+      prefix: 'p:online',
+      showMainMenu: true,
+      events: pageEvents,
+      startIdx,
+    });
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
+    return;
+  }
+
+  if (data.startsWith('p:online:')) {
+    await ack();
+    const targetPage = parseInt(data.split(':')[2], 10) || 1;
+    const onlineEvents = await getEvents({ status: 'approved', range: 'online' });
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatOnlineEvents(onlineEvents, targetPage, 5);
+    const kb = buildPaginationKeyboard({
+      currentPage: targetPage,
+      totalPages,
+      prefix: 'p:online',
+      showMainMenu: true,
+      events: pageEvents,
+      startIdx,
+    });
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
+    return;
+  }
+
+  if (data === 'btn:deadlines') {
+    await ack();
+    const deadlineEvents = await getEvents({ status: 'approved', range: 'deadlines' });
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatDeadlineEvents(deadlineEvents, 1, 5);
+    const kb = buildPaginationKeyboard({
+      currentPage: 1,
+      totalPages,
+      prefix: 'p:deadlines',
+      showMainMenu: true,
+      events: pageEvents,
+      startIdx,
+    });
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
+    return;
+  }
+
+  if (data.startsWith('p:deadlines:')) {
+    await ack();
+    const targetPage = parseInt(data.split(':')[2], 10) || 1;
+    const deadlineEvents = await getEvents({ status: 'approved', range: 'deadlines' });
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatDeadlineEvents(deadlineEvents, targetPage, 5);
+    const kb = buildPaginationKeyboard({
+      currentPage: targetPage,
+      totalPages,
+      prefix: 'p:deadlines',
+      showMainMenu: true,
+      events: pageEvents,
+      startIdx,
+    });
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
+    return;
+  }
+
+  if (data === 'btn:opportunities') {
+    await ack();
+    const categoriesList = await getCategories();
+    const kb = buildOpportunityCategoryKeyboard(categoriesList);
+    const oppEvents = await getEvents({ status: 'approved', range: 'opportunities' });
+    const { text: formatted } = formatOpportunityEvents('', oppEvents, 1, 5);
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
+    return;
+  }
+
+  if (data.startsWith('opp:cat:')) {
+    await ack();
+    const catParam = data.split(':')[2];
+    const isAll = catParam === 'all';
+    const catId = isAll ? null : parseInt(catParam, 10);
+    const cat = catId ? await getCategoryById(catId) : null;
+    const catName = cat?.name || '';
+    const oppEvents = await getEvents({ status: 'approved', range: 'opportunities', categoryId: catId });
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatOpportunityEvents(catName, oppEvents, 1, 5);
+    const kb = buildPaginationKeyboard({
+      currentPage: 1,
+      totalPages,
+      prefix: `p:opp:${catParam}`,
+      backCallback: 'btn:opportunities',
+      showMainMenu: true,
+      events: pageEvents,
+      startIdx,
+    });
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
+    return;
+  }
+
+  if (data.startsWith('p:opp:')) {
+    await ack();
+    const parts = data.split(':');
+    const catParam = parts[2];
+    const targetPage = parseInt(parts[3], 10) || 1;
+    const catId = catParam === 'all' ? null : parseInt(catParam, 10);
+    const cat = catId ? await getCategoryById(catId) : null;
+    const catName = cat?.name || '';
+    const oppEvents = await getEvents({ status: 'approved', range: 'opportunities', categoryId: catId });
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatOpportunityEvents(catName, oppEvents, targetPage, 5);
+    const kb = buildPaginationKeyboard({
+      currentPage: targetPage,
+      totalPages,
+      prefix: `p:opp:${catParam}`,
+      backCallback: 'btn:opportunities',
+      showMainMenu: true,
+      events: pageEvents,
+      startIdx,
+    });
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
+    return;
+  }
+
   if (data === 'btn:categories') {
     await ack();
     const categoriesList = await getCategories();
@@ -1291,17 +1613,12 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const verifiedClubs = await getClubsForOfficer(userId);
     const directPublish = await canPublishDirectly(userId);
 
-    await setSession(userId, SUBMISSION_STATES.CONTENT, {
+    await setSession(userId, SUBMISSION_STATES.PROGRAM_TYPE, {
       verified_clubs: verifiedClubs,
       is_direct_publish: directPublish,
     });
 
-    const cancelKb = {
-      inline_keyboard: [
-        [{ text: t('common.cancel', 'en'), callback_data: 'sub:x' }],
-      ],
-    };
-    await safeEditQueryMessage(query, t('submit.intro', 'en'), cancelKb);
+    await safeEditQueryMessage(query, t('ptype.prompt', 'en'), buildProgramTypeKeyboard());
     return;
   }
 
@@ -1344,9 +1661,24 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       return;
     }
 
+    if (data.startsWith('sub:pt:')) {
+      await ack();
+      const pType = data.split(':')[2];
+      const validType = ['event', 'opportunity', 'announcement'].includes(pType) ? pType : 'event';
+      const updatedDraft = { ...draft, program_type: validType };
+      await setSession(userId, SUBMISSION_STATES.CONTENT, updatedDraft);
+      const cancelKb = {
+        inline_keyboard: [[{ text: t('common.cancel', 'en'), callback_data: 'sub:x' }]],
+      };
+      await safeEditQueryMessage(query, t('submit.intro', 'en'), cancelKb);
+      return;
+    }
+
     if (data === 'sub:c') {
       await ack();
-      if (!draft.title || !draft.start_datetime) {
+      const pType = draft.program_type || 'event';
+      const startDt = draft.start_datetime || (pType !== 'event' ? nowSec() : null);
+      if (!draft.title || !startDt) {
         await safeEditQueryMessage(query, '⚠️ Submission session incomplete or expired. Use /submit to start again.');
         await clearSession(userId);
         return;
@@ -1357,12 +1689,17 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       try {
         const created = await createEvent(userId, {
           title: draft.title,
+          programType: pType,
           clubId: draft.club,
           customClub: draft.custom_club,
           categoryId: draft.category,
           customCategory: draft.custom_category,
-          startDatetime: draft.start_datetime,
+          startDatetime: startDt,
           endDatetime: draft.end_datetime || null,
+          deadlineDatetime: draft.deadline_datetime || null,
+          isOnline: Boolean(draft.is_online),
+          linkUrl: draft.link_url || null,
+          linkKind: draft.link_kind || null,
           location: draft.location || '',
           rawContent: draft.raw_content || {},
         });
@@ -1473,9 +1810,17 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       if (updatedDraft.editing_from_preview) {
         delete updatedDraft.editing_from_preview;
         await setSession(userId, SUBMISSION_STATES.CONFIRM, updatedDraft);
-        const preview = renderSubmissionPreview(updatedDraft, updatedDraft.is_direct_publish);
-        const kb = buildSubmissionConfirmKeyboard();
-        await safeEditQueryMessage(query, preview, kb);
+        await showSubmissionPreview(updatedDraft, { editQuery: query });
+        return;
+      }
+
+      if ((updatedDraft.program_type || 'event') === 'announcement') {
+        await setSession(userId, SUBMISSION_STATES.ANN_DATE_PROMPT, updatedDraft);
+        await safeEditQueryMessage(
+          query,
+          t('ann.date_prompt', 'en'),
+          buildYesSkipKeyboard(t('ann.date_pick', 'en'), 'sub:ad:yes', t('ann.date_skip', 'en'), 'sub:ad:skip')
+        );
         return;
       }
 
@@ -1508,13 +1853,110 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       if (updatedDraft.editing_from_preview) {
         delete updatedDraft.editing_from_preview;
         await setSession(userId, SUBMISSION_STATES.CONFIRM, updatedDraft);
-        const preview = renderSubmissionPreview(updatedDraft, updatedDraft.is_direct_publish);
-        const kb = buildSubmissionConfirmKeyboard();
-        await safeEditQueryMessage(query, preview, kb);
+        await showSubmissionPreview(updatedDraft, { editQuery: query });
         return;
       }
 
-      await openDatePicker(userId, updatedDraft, { target: 'start', editQuery: query });
+      const target = (updatedDraft.program_type || 'event') === 'opportunity' ? 'deadline' : 'start';
+      await openDatePicker(userId, updatedDraft, { target, editQuery: query });
+      return;
+    }
+
+    if (data.startsWith('sub:wh:')) {
+      await ack();
+      const choice = data.split(':')[2];
+      const res = applyWhereChoice(draft, choice);
+      await setSession(userId, res.nextState, res.draft);
+      if (res.nextState === SUBMISSION_STATES.LOCATION) {
+        await safeEditQueryMessage(query, t('submit.step_location_prompt', 'en'));
+      } else {
+        await safeEditQueryMessage(query, t('link.prompt', 'en'));
+      }
+      return;
+    }
+
+    if (data.startsWith('sub:lk:')) {
+      await ack();
+      const kind = data.split(':')[2];
+      const res = applyLinkKind(draft, kind);
+      await setSession(userId, res.nextState, res.draft);
+      if (res.nextState === SUBMISSION_STATES.CONFIRM) {
+        await showSubmissionPreview(res.draft, { editQuery: query });
+      } else if (res.nextState === SUBMISSION_STATES.NEEDS_REG) {
+        await safeEditQueryMessage(
+          query,
+          t('reg.prompt', 'en'),
+          buildYesSkipKeyboard(t('reg.yes', 'en'), 'sub:reg:yes', t('reg.no', 'en'), 'sub:reg:no')
+        );
+      }
+      return;
+    }
+
+    if (data.startsWith('sub:reg:')) {
+      await ack();
+      const ans = data.split(':')[2];
+      if (ans === 'yes') {
+        await setSession(userId, SUBMISSION_STATES.REG_LINK, { ...draft, is_reg_link: true });
+        await safeEditQueryMessage(query, t('reg.link_prompt', 'en'));
+      } else {
+        await setSession(userId, SUBMISSION_STATES.CONFIRM, draft);
+        await showSubmissionPreview(draft, { editQuery: query });
+      }
+      return;
+    }
+
+    if (data.startsWith('sub:rd:')) {
+      await ack();
+      const ans = data.split(':')[2];
+      if (ans === 'yes') {
+        await openDatePicker(userId, draft, { target: 'deadline', editQuery: query });
+      } else {
+        await setSession(userId, SUBMISSION_STATES.CONFIRM, { ...draft, deadline_datetime: null });
+        await showSubmissionPreview({ ...draft, deadline_datetime: null }, { editQuery: query });
+      }
+      return;
+    }
+
+    if (data.startsWith('sub:op:')) {
+      await ack();
+      const ans = data.split(':')[2];
+      if (ans === 'yes') {
+        await openDatePicker(userId, draft, { target: 'opens_on', editQuery: query });
+      } else {
+        const updated = { ...draft, start_datetime: draft.start_datetime || nowSec() };
+        await setSession(userId, SUBMISSION_STATES.LINK_URL, updated);
+        await safeEditQueryMessage(query, t('link.prompt', 'en'));
+      }
+      return;
+    }
+
+    if (data.startsWith('sub:ad:')) {
+      await ack();
+      const ans = data.split(':')[2];
+      if (ans === 'yes') {
+        await openDatePicker(userId, draft, { target: 'start', editQuery: query });
+      } else {
+        const updated = { ...draft, start_datetime: draft.start_datetime || nowSec() };
+        await setSession(userId, SUBMISSION_STATES.ANN_LINK_PROMPT, updated);
+        await safeEditQueryMessage(
+          query,
+          t('ann.link_prompt', 'en'),
+          buildYesSkipKeyboard(t('ann.link_add', 'en'), 'sub:al:yes', t('ann.link_skip', 'en'), 'sub:al:skip')
+        );
+      }
+      return;
+    }
+
+    if (data.startsWith('sub:al:')) {
+      await ack();
+      const ans = data.split(':')[2];
+      if (ans === 'yes') {
+        await setSession(userId, SUBMISSION_STATES.LINK_URL, draft);
+        await safeEditQueryMessage(query, t('link.prompt', 'en'));
+      } else {
+        await setSession(userId, SUBMISSION_STATES.CONFIRM, draft);
+        await showSubmissionPreview(draft, { editQuery: query });
+      }
       return;
     }
 
@@ -1529,12 +1971,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       } else if (field === 'club') {
         const verifiedClubs = updatedDraft.verified_clubs || (await getClubsForOfficer(userId));
         if (verifiedClubs.length === 1) {
-          // Already locked to their only verified club
           delete updatedDraft.editing_from_preview;
           await setSession(userId, SUBMISSION_STATES.CONFIRM, updatedDraft);
-          const preview = renderSubmissionPreview(updatedDraft, updatedDraft.is_direct_publish);
-          const kb = buildSubmissionConfirmKeyboard();
-          await safeEditQueryMessage(query, preview, kb);
+          await showSubmissionPreview(updatedDraft, { editQuery: query });
         } else {
           await setSession(userId, SUBMISSION_STATES.CLUB, updatedDraft);
           const kb = buildClubPickerKeyboard(verifiedClubs, isOwner(userId));
@@ -1546,7 +1985,16 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         const kb = buildSubmissionCategoryKeyboard(cats);
         await safeEditQueryMessage(query, t('submit.step_category_prompt', 'en'), kb);
       } else if (field === 'dt') {
-        await openDatePicker(userId, updatedDraft, { target: 'start', editQuery: query });
+        const target = (updatedDraft.program_type || 'event') === 'opportunity' ? 'opens_on' : 'start';
+        await openDatePicker(userId, updatedDraft, { target, editQuery: query });
+      } else if (field === 'dl') {
+        await openDatePicker(userId, updatedDraft, { target: 'deadline', editQuery: query });
+      } else if (field === 'wh') {
+        await setSession(userId, SUBMISSION_STATES.WHERE, updatedDraft);
+        await safeEditQueryMessage(query, t('where.prompt', 'en'), buildWhereKeyboard());
+      } else if (field === 'lnk') {
+        await setSession(userId, SUBMISSION_STATES.EDIT_FIELD, updatedDraft);
+        await safeEditQueryMessage(query, t('link.prompt', 'en'));
       } else if (field === 'loc') {
         await setSession(userId, SUBMISSION_STATES.EDIT_FIELD, updatedDraft);
         await safeEditQueryMessage(query, t('submit.step_location_prompt', 'en'));
@@ -2116,9 +2564,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       return;
     }
 
-    if (data.startsWith('own:g:')) {
+    if (data.startsWith('own:ot:')) {
       await ack();
-      const genre = data.split(':')[2];
+      const orgType = data.split(':')[2] === 'office' ? 'office' : 'club';
       const session = await getSession(userId);
       const clubName = session?.data?.name;
       if (!clubName) {
@@ -2126,8 +2574,46 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         await clearSession(userId);
         return;
       }
+      await setSession(userId, OWNER_STATES.CREATE_CLUB_GENRE, { name: clubName, orgType });
+      if (orgType === 'office') {
+        try {
+          const created = await createClub(userId, { name: clubName, categoryType: 'office' });
+          await clearSession(userId);
+          const reply = t('owner.club_registered_success', 'en', {
+            clubName: safeEscape(created.name),
+            genre: safeEscape(created.categoryType),
+            clubId: created.id,
+          });
+          await safeEditQueryMessage(query, reply);
+        } catch (err) {
+          await safeEditQueryMessage(query, `⚠️ ${err.message}`);
+        }
+        return;
+      }
+      await safeEditQueryMessage(
+        query,
+        t('owner.register_club_step2', 'en', { clubName: safeEscape(clubName) }),
+        buildClubGenreKeyboard()
+      );
+      return;
+    }
+
+    if (data.startsWith('own:g:')) {
+      await ack();
+      const genre = data.split(':')[2];
+      const session = await getSession(userId);
+      const clubName = session?.data?.name;
+      const orgType = session?.data?.orgType || 'club';
+      if (!clubName) {
+        await safeEditQueryMessage(query, '⚠️ Session expired. Please start again with /add_club.');
+        await clearSession(userId);
+        return;
+      }
       try {
-        const created = await createClub(userId, { name: clubName, categoryType: genre });
+        const created = await createClub(userId, {
+          name: clubName,
+          categoryType: orgType === 'office' ? 'office' : genre,
+        });
         await clearSession(userId);
         const reply = t('owner.club_registered_success', 'en', {
           clubName: safeEscape(created.name),

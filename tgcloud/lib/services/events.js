@@ -50,8 +50,10 @@ async function hydrateEvent(ev) {
 export async function getEvents({
   status = 'approved',
   range = null,
+  programType = null,
   categoryId = null,
   categoryName = null,
+  referenceSec = nowSec(),
 } = {}) {
   const allEvents = await db.select().from(events).orderBy(asc(events.startDatetime)).all();
   const allClubs = await db.select().from(clubs).all();
@@ -62,15 +64,37 @@ export async function getEvents({
 
   let filtered = allEvents.filter((ev) => {
     if (status && ev.status !== status) return false;
+    if (programType && (ev.programType || 'event') !== programType) return false;
     return true;
   });
 
   if (range === 'today') {
-    const { start, end } = getTodayRange();
-    filtered = filtered.filter((ev) => ev.startDatetime >= start && ev.startDatetime < end);
+    const { start, end } = getTodayRange(referenceSec);
+    filtered = filtered.filter(
+      (ev) => (ev.programType || 'event') === 'event' && ev.startDatetime >= start && ev.startDatetime < end
+    );
   } else if (range === 'week') {
-    const { start, end } = getWeekRange();
-    filtered = filtered.filter((ev) => ev.startDatetime >= start && ev.startDatetime < end);
+    const { start, end } = getWeekRange(referenceSec);
+    filtered = filtered.filter(
+      (ev) => (ev.programType || 'event') === 'event' && ev.startDatetime >= start && ev.startDatetime < end
+    );
+  } else if (range === 'online') {
+    const { start } = getTodayRange(referenceSec);
+    filtered = filtered.filter(
+      (ev) => (ev.programType || 'event') === 'event' && Boolean(ev.isOnline) && ev.startDatetime >= start
+    );
+  } else if (range === 'deadlines') {
+    filtered = filtered
+      .filter((ev) => ev.deadlineDatetime !== null && ev.deadlineDatetime !== undefined && ev.deadlineDatetime > referenceSec)
+      .sort((a, b) => a.deadlineDatetime - b.deadlineDatetime);
+  } else if (range === 'opportunities') {
+    filtered = filtered
+      .filter(
+        (ev) =>
+          (ev.programType || 'event') === 'opportunity' &&
+          (ev.deadlineDatetime === null || ev.deadlineDatetime === undefined || ev.deadlineDatetime > referenceSec)
+      )
+      .sort((a, b) => (a.deadlineDatetime ?? a.startDatetime) - (b.deadlineDatetime ?? b.startDatetime));
   }
 
   if (categoryId) {
@@ -109,12 +133,17 @@ export async function getEventById(eventId) {
  */
 export async function createEvent(actorId, {
   title,
+  programType = 'event',
   clubId = null,
   customClub = '',
   categoryId = null,
   customCategory = '',
   startDatetime,
   endDatetime = null,
+  deadlineDatetime = null,
+  isOnline = false,
+  linkUrl = null,
+  linkKind = null,
   location = '',
   rawContent = {},
   recurring = false,
@@ -151,12 +180,17 @@ export async function createEvent(actorId, {
 
   const insertValues = {
     title: cleanTitle,
+    programType: ['event', 'opportunity', 'announcement'].includes(programType) ? programType : 'event',
     clubId: clubId ? Number(clubId) : null,
     customClub: (customClub || '').trim(),
     categoryId: categoryId ? Number(categoryId) : null,
     customCategory: (customCategory || '').trim(),
     startDatetime,
     endDatetime: endDatetime ? Number(endDatetime) : null,
+    deadlineDatetime: deadlineDatetime ? Number(deadlineDatetime) : null,
+    isOnline: Boolean(isOnline),
+    linkUrl: linkUrl ? String(linkUrl).trim() : null,
+    linkKind: linkKind ? String(linkKind).trim() : null,
     location: (location || '').trim(),
     rawContent: rawContent || {},
     status,
@@ -274,9 +308,14 @@ export async function updateEventFields(actorId, eventId, fields = {}) {
   const allowedFields = {};
 
   if (fields.title !== undefined) allowedFields.title = String(fields.title).trim();
+  if (fields.programType !== undefined) allowedFields.programType = String(fields.programType).trim();
   if (fields.location !== undefined) allowedFields.location = String(fields.location).trim();
   if (fields.startDatetime !== undefined) allowedFields.startDatetime = Number(fields.startDatetime);
   if (fields.endDatetime !== undefined) allowedFields.endDatetime = fields.endDatetime ? Number(fields.endDatetime) : null;
+  if (fields.deadlineDatetime !== undefined) allowedFields.deadlineDatetime = fields.deadlineDatetime ? Number(fields.deadlineDatetime) : null;
+  if (fields.isOnline !== undefined) allowedFields.isOnline = Boolean(fields.isOnline);
+  if (fields.linkUrl !== undefined) allowedFields.linkUrl = fields.linkUrl ? String(fields.linkUrl).trim() : null;
+  if (fields.linkKind !== undefined) allowedFields.linkKind = fields.linkKind ? String(fields.linkKind).trim() : null;
   if (fields.clubId !== undefined) allowedFields.clubId = fields.clubId ? Number(fields.clubId) : null;
   if (fields.customClub !== undefined) allowedFields.customClub = String(fields.customClub).trim();
   if (fields.categoryId !== undefined) allowedFields.categoryId = fields.categoryId ? Number(fields.categoryId) : null;

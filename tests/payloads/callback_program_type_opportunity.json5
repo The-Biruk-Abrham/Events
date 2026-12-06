@@ -1,0 +1,21 @@
+// tests/payloads/callback_program_type_opportunity.json5
+// Callback query: sub:pt:opportunity
+{
+  id: "cb_q_pt_opp_101",
+  from: {
+    id: 111222,
+    is_bot: false,
+    first_name: "Abebe",
+    username: "abebek"
+  },
+  message: {
+    message_id: 101,
+    chat: {
+      id: 111222,
+      type: "private"
+    },
+    date: 1788555600,
+    text: "What are you posting?"
+  },
+  data: "sub:pt:opportunity"
+}

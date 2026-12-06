@@ -1,0 +1,17 @@
+// tests/payloads/message_deadlines.json5
+// Command: /deadlines
+{
+  message_id: 111,
+  from: {
+    id: 111222,
+    is_bot: false,
+    first_name: "Abebe",
+    username: "abebek"
+  },
+  chat: {
+    id: 111222,
+    type: "private"
+  },
+  date: 1788555600,
+  text: "/deadlines"
+}

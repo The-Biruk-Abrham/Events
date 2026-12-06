@@ -42,6 +42,9 @@ export default {
     '📌 *Student & Campus Commands:*\n' +
     '• `/today` — View events happening today on campus\n' +
     '• `/week` — View the 7-day schedule grouped by day\n' +
+    '• `/online` — View upcoming online events\n' +
+    '• `/deadlines` — View open deadlines (applications, registrations)\n' +
+    '• `/opportunities` — Browse open opportunities & sign-ups\n' +
     '• `/events` — Browse campus events by category\n' +
     '• `/whoami` — Check your Telegram ID, role, and permissions\n' +
     '• `/chatid` — Check the current chat or group ID\n' +
@@ -52,23 +55,26 @@ export default {
     '💡 *Tip:* Use the touch-friendly buttons below for fast navigation.',
 
   'start.officer_command_line':
-    '🏛️ *Club Representative Commands:*\n' +
-    '• `/submit` — Submit an event announcement for review & broadcast\n',
+    '🏛️ *Organizer Representative Commands:*\n' +
+    '• `/submit` — Submit an event, opportunity, or announcement\n',
   'start.owner_commands':
     '👑 *Administrative Commands:*\n' +
-    '• `/add_club` — Register a new university club\n' +
-    '• `/add_club_admin` — Add a verified club representative\n' +
-    '• `/remove_club_admin` — Remove a club representative\n' +
-    '• `/officers` — View all verified club representatives\n',
+    '• `/add_club` — Register a new university organizer (club or office)\n' +
+    '• `/add_club_admin` — Add a verified organizer representative\n' +
+    '• `/remove_club_admin` — Remove an organizer representative\n' +
+    '• `/officers` — View all verified organizer representatives\n',
 
   // Buttons on Start Keyboard
   'btn.today': "☀️ Today's Events",
   'btn.week': '🗓️ This Week',
+  'btn.online': '🌐 Online',
+  'btn.deadlines': '⏰ Deadlines',
+  'btn.opportunities': '🎓 Opportunities',
   'btn.categories': '🏷️ Browse by Category',
   'btn.submit': '📝 Submit Post',
-  'btn.add_club_admin': '➕ Add Club Officer',
-  'btn.remove_club_admin': '➖ Remove Club Officer',
-  'btn.register_club': '🏛️ Register New Club',
+  'btn.add_club_admin': '➕ Add Representative',
+  'btn.remove_club_admin': '➖ Remove Representative',
+  'btn.register_club': '🏛️ Register New Organizer',
 
   // Browsing Events (HTML)
   'events.today_empty': ({ dateLabel }) =>
@@ -93,6 +99,21 @@ export default {
   'events.day_today': 'Today',
   'events.day_tomorrow': 'Tomorrow',
   'events.online_badge': '🌐 Online',
+  'events.online_header': ({ count }) =>
+    `🌐 <b>Upcoming Online Events · ${count} event${count === 1 ? '' : 's'}</b>\n\n`,
+  'events.online_empty':
+    '🌐 <b>Upcoming Online Events</b>\n\nNo upcoming online events scheduled right now.\n💡 Check /today or /week for in-person campus events!',
+  'events.deadlines_header': ({ count }) =>
+    `⏰ <b>Open Deadlines · ${count} item${count === 1 ? '' : 's'}</b>\n\n`,
+  'events.deadlines_empty':
+    '⏰ <b>Open Deadlines</b>\n\nNo open deadlines right now.\n💡 Check /opportunities or /week for upcoming activities!',
+  'events.opportunities_header': ({ categoryName, count }) =>
+    `🎓 <b>${categoryName ? `${categoryName} · ` : ''}Opportunities &amp; Sign-ups · ${count}</b>\n\n`,
+  'events.opportunities_empty': ({ categoryName }) =>
+    `🎓 <b>${categoryName ? `${categoryName} ` : ''}Opportunities &amp; Sign-ups</b>\n\nNo open opportunities right now.\n💡 Check back soon or browse /events!`,
+  'events.register_by': ({ date }) => `📝 Register by ${date}`,
+  'events.deadline_remaining': ({ time }) => `⏳ ${time} left`,
+  'events.all_categories': '🌐 All Categories',
 
   // Idle Message Hints
   'idle.officer_forward_hint':
@@ -173,9 +194,64 @@ export default {
   'submit.btn_edit_category': '🏷️ Category',
   'submit.btn_edit_datetime': '📅 Date & Time',
   'submit.btn_edit_location': '📍 Location',
+  'submit.btn_edit_where': '🌐 Where / Online',
+  'submit.btn_edit_deadline': '⏰ Deadline',
+  'submit.btn_edit_link': '🔗 Link',
   'submit.btn_cancel': '❌ Cancel Submission',
-  'submit.other_custom_club': '➕ Other (Type Custom Club)',
+  'submit.other_custom_club': '➕ Other (Type Custom Organizer)',
   'submit.other_custom_category': '➕ Other (Type Custom Category)',
+
+  // Program Types, Where, Links & Deadlines
+  'ptype.prompt':
+    '📋 *What are you posting?*\n\nChoose the type of post below:',
+  'ptype.event': '📅 Event',
+  'ptype.opportunity': '🎓 Opportunity / Sign-up',
+  'ptype.announcement': '📢 Announcement',
+  'where.prompt':
+    '📍 *Where will this event take place?*\n\nChoose one below:',
+  'where.physical': '🏫 Physical (In-person)',
+  'where.online': '🌐 Online',
+  'where.both': '🏫🌐 Both (Hybrid)',
+  'link.prompt':
+    '🔗 *Enter the Link URL*\n\nSend a valid `http://` or `https://` link:',
+  'link.invalid':
+    '❌ *Invalid link.* Please enter a valid URL starting with `http://` or `https://` and a host (e.g. `https://forms.gle/example`):',
+  'link.kind_prompt':
+    '🏷️ *What is this link for?*\n\nSelect the button label to show:',
+  'link.kind.join': '🔗 Join online',
+  'link.kind.register': '📝 Register',
+  'link.kind.apply': '🎓 Apply',
+  'link.kind.info': 'ℹ️ More info',
+  'link.btn.join': '🔗 Join online',
+  'link.btn.register': '📝 Register',
+  'link.btn.apply': '🎓 Apply',
+  'link.btn.info': 'ℹ️ More info',
+  'reg.prompt':
+    '📝 *Needs registration?*\n\nDoes this event require prior registration?',
+  'reg.yes': '✅ Yes, add registration link',
+  'reg.no': '⏭️ No registration needed',
+  'reg.link_prompt':
+    '📝 *Registration Link*\n\nSend the registration `http://` or `https://` URL:',
+  'reg.deadline_prompt':
+    '⏰ *Registration Deadline (Optional)*\n\nWould you like to set a registration deadline?',
+  'reg.deadline_pick': '📅 Set registration deadline',
+  'reg.deadline_skip': '⏭️ Skip deadline',
+  'opp.deadline_prompt':
+    '⏰ *Application / Sign-up Deadline (Required)*\n\nChoose the deadline date (use *End of day* if time does not matter):',
+  'opp.deadline_past':
+    '❌ Deadline cannot be in the past. Please pick a future date and time:',
+  'opp.opens_prompt':
+    '📅 *Opens On Date (Optional)*\n\nDoes this opportunity have a specific opening date?',
+  'opp.opens_yes': '📅 Pick opens-on date',
+  'opp.opens_skip': '⏭️ Skip (open now)',
+  'ann.date_prompt':
+    '📅 *Relevant Date (Optional)*\n\nDoes this announcement have a relevant date?',
+  'ann.date_pick': '📅 Pick relevant date',
+  'ann.date_skip': '⏭️ Skip date',
+  'ann.link_prompt':
+    '🔗 *Link (Optional)*\n\nWould you like to attach a link to this announcement?',
+  'ann.link_add': '🔗 Add a link',
+  'ann.link_skip': '⏭️ Skip link',
   'submit.submitted_success': ({ title }) =>
     '🎉 *Event Submitted Successfully!*\n\n' +
     `Your event *${title}* has been submitted to the admin approval queue.\n` +
@@ -270,21 +346,27 @@ export default {
     `👤 *Removed Officer ID:* \`${officerId}\`\n` +
     `👥 *Remaining Officers (${count}):* ${officersList}`,
   'owner.register_club_step1':
-    '👑 *Owner Portal — Register New Club*\n\n' +
-    '🏛️ *Step 1 of 2: Club Name*\n' +
-    'Please type the official name of the university club or organization:\n\n' +
-    '_Example: AASTU IEEE Student Branch_',
-  'owner.club_name_too_long': '❌ Club name is too long (max 200 characters). Please type a shorter name:',
+    '👑 *Owner Portal — Register New Organizer*\n\n' +
+    '🏛️ *Step 1 of 3: Organizer Name*\n' +
+    'Please type the official name of the club, society, or university office:\n\n' +
+    '_Example: AASTU IEEE Student Branch / Office of Student Affairs_',
+  'owner.register_org_type_step': ({ clubName }) =>
+    `🏛️ *Organizer:* **${clubName}**\n\n` +
+    '🏷️ *Step 2 of 3: Organizer Type*\n' +
+    'Is this a student Club or a University Office?',
+  'owner.org_type_club_btn': '🏛️ Student Club',
+  'owner.org_type_office_btn': '🏢 University Office',
+  'owner.club_name_too_long': '❌ Organizer name is too long (max 200 characters). Please type a shorter name:',
   'owner.register_club_step2': ({ clubName }) =>
-    `🏛️ *Club Name:* **${clubName}**\n\n` +
-    '🏷️ *Step 2 of 2: Club Genre / Category Type*\n' +
-    'Select a genre below or type a custom genre (e.g. _Robotics, Environmental, Chess_):',
+    `🏛️ *Organizer Name:* **${clubName}**\n\n` +
+    '🏷️ *Step 3 of 3: Genre / Category Type*\n' +
+    'Select a genre below or type a custom genre (e.g. _Robotics, Student Services, Chess_):',
   'owner.club_registered_success': ({ clubName, genre, clubId }) =>
-    '🎉 *New Club Successfully Registered!*\n\n' +
-    `🏛️ *Club Name:* **${clubName}**\n` +
-    `🏷️ *Genre / Type:* \`${genre}\`\n` +
-    `🆔 *Club ID:* \`${clubId}\`\n\n` +
-    '✨ This club is now listed in the system. You can assign verified representatives to it anytime using `➕ Add Club Admin`.',
+    '🎉 *New Organizer Successfully Registered!*\n\n' +
+    `🏛️ *Organizer Name:* **${clubName}**\n` +
+    `🏷️ *Type / Genre:* \`${genre}\`\n` +
+    `🆔 *Organizer ID:* \`${clubId}\`\n\n` +
+    '✨ This organizer is now listed in the system. You can assign verified representatives to it anytime using `➕ Add Representative`.',
   'owner.all_officers_title': '👥 *Registered Clubs & Verified Representatives:*',
   'owner.no_clubs': '⚠️ No registered clubs found in database.',
 

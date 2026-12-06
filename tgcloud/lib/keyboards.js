@@ -15,6 +15,11 @@ export function buildStartKeyboard({ isOwner = false, isOfficer = false, lang = 
       { text: t('btn.week', lang), callback_data: 'btn:week' },
     ],
     [
+      { text: t('btn.online', lang), callback_data: 'btn:online' },
+      { text: t('btn.deadlines', lang), callback_data: 'btn:deadlines' },
+    ],
+    [
+      { text: t('btn.opportunities', lang), callback_data: 'btn:opportunities' },
       { text: t('btn.categories', lang), callback_data: 'btn:categories' },
     ],
   ];
@@ -137,26 +142,119 @@ export function buildCategoriesKeyboard(categories, lang = 'en') {
 /**
  * Builds submission preview confirmation keyboard with edit buttons.
  */
-export function buildSubmissionConfirmKeyboard(lang = 'en') {
+export function buildSubmissionConfirmKeyboard(programType = 'event', lang = 'en') {
+  const rows = [
+    [{ text: t('submit.confirm_button', lang), callback_data: 'sub:c' }],
+    [
+      { text: t('submit.btn_edit_title', lang), callback_data: 'sub:e:title' },
+      { text: t('submit.btn_edit_club', lang), callback_data: 'sub:e:club' },
+      { text: t('submit.btn_edit_category', lang), callback_data: 'sub:e:cat' },
+    ],
+  ];
+
+  if (programType === 'event') {
+    rows.push([
+      { text: t('submit.btn_edit_datetime', lang), callback_data: 'sub:e:dt' },
+      { text: t('submit.btn_edit_where', lang), callback_data: 'sub:e:wh' },
+      { text: t('submit.btn_edit_location', lang), callback_data: 'sub:e:loc' },
+    ]);
+    rows.push([
+      { text: t('submit.btn_edit_link', lang), callback_data: 'sub:e:lnk' },
+      { text: t('submit.btn_edit_deadline', lang), callback_data: 'sub:e:dl' },
+    ]);
+  } else if (programType === 'opportunity') {
+    rows.push([
+      { text: t('submit.btn_edit_deadline', lang), callback_data: 'sub:e:dl' },
+      { text: t('submit.btn_edit_datetime', lang), callback_data: 'sub:e:dt' },
+      { text: t('submit.btn_edit_link', lang), callback_data: 'sub:e:lnk' },
+    ]);
+  } else {
+    rows.push([
+      { text: t('submit.btn_edit_datetime', lang), callback_data: 'sub:e:dt' },
+      { text: t('submit.btn_edit_link', lang), callback_data: 'sub:e:lnk' },
+    ]);
+  }
+
+  rows.push([{ text: t('submit.btn_cancel', lang), callback_data: 'sub:x' }]);
+  return { inline_keyboard: rows };
+}
+
+export function buildProgramTypeKeyboard(lang = 'en') {
+  return {
+    inline_keyboard: [
+      [{ text: t('ptype.event', lang), callback_data: 'sub:pt:event' }],
+      [{ text: t('ptype.opportunity', lang), callback_data: 'sub:pt:opportunity' }],
+      [{ text: t('ptype.announcement', lang), callback_data: 'sub:pt:announcement' }],
+      [{ text: t('submit.btn_cancel', lang), callback_data: 'sub:x' }],
+    ],
+  };
+}
+
+export function buildWhereKeyboard(lang = 'en') {
+  return {
+    inline_keyboard: [
+      [{ text: t('where.physical', lang), callback_data: 'sub:wh:physical' }],
+      [{ text: t('where.online', lang), callback_data: 'sub:wh:online' }],
+      [{ text: t('where.both', lang), callback_data: 'sub:wh:both' }],
+      [{ text: t('submit.btn_cancel', lang), callback_data: 'sub:x' }],
+    ],
+  };
+}
+
+export function buildLinkKindKeyboard(lang = 'en') {
   return {
     inline_keyboard: [
       [
-        { text: t('submit.confirm_button', lang), callback_data: 'sub:c' },
+        { text: t('link.kind.join', lang), callback_data: 'sub:lk:join' },
+        { text: t('link.kind.register', lang), callback_data: 'sub:lk:register' },
       ],
       [
-        { text: t('submit.btn_edit_title', lang), callback_data: 'sub:e:title' },
-        { text: t('submit.btn_edit_club', lang), callback_data: 'sub:e:club' },
-        { text: t('submit.btn_edit_category', lang), callback_data: 'sub:e:cat' },
+        { text: t('link.kind.apply', lang), callback_data: 'sub:lk:apply' },
+        { text: t('link.kind.info', lang), callback_data: 'sub:lk:info' },
       ],
-      [
-        { text: t('submit.btn_edit_datetime', lang), callback_data: 'sub:e:dt' },
-        { text: t('submit.btn_edit_location', lang), callback_data: 'sub:e:loc' },
-      ],
-      [
-        { text: t('submit.btn_cancel', lang), callback_data: 'sub:x' },
-      ],
+      [{ text: t('submit.btn_cancel', lang), callback_data: 'sub:x' }],
     ],
   };
+}
+
+export function buildYesSkipKeyboard(yesText, yesCb, skipText, skipCb, lang = 'en') {
+  return {
+    inline_keyboard: [
+      [{ text: yesText, callback_data: yesCb }],
+      [{ text: skipText, callback_data: skipCb }],
+      [{ text: t('submit.btn_cancel', lang), callback_data: 'sub:x' }],
+    ],
+  };
+}
+
+export function buildOrgTypeKeyboard(lang = 'en') {
+  return {
+    inline_keyboard: [
+      [
+        { text: t('owner.org_type_club_btn', lang), callback_data: 'own:ot:club' },
+        { text: t('owner.org_type_office_btn', lang), callback_data: 'own:ot:office' },
+      ],
+      [{ text: t('common.cancel', lang), callback_data: 'own:x' }],
+    ],
+  };
+}
+
+export function buildOpportunityCategoryKeyboard(categories, lang = 'en') {
+  const keyboard = [
+    [{ text: t('events.all_categories', lang), callback_data: 'opp:cat:all' }],
+  ];
+  let row = [];
+  for (const cat of categories) {
+    const emoji = getCategoryEmoji(cat.name);
+    row.push({ text: `${emoji} ${cat.name}`, callback_data: `opp:cat:${cat.id}` });
+    if (row.length === 2) {
+      keyboard.push(row);
+      row = [];
+    }
+  }
+  if (row.length > 0) keyboard.push(row);
+  keyboard.push([{ text: t('common.main_menu', lang), callback_data: 'btn:main_menu' }]);
+  return { inline_keyboard: keyboard };
 }
 
 /**

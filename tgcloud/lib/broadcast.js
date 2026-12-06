@@ -3,18 +3,44 @@
 // Respects limits: 1024 for media captions, 4096 for text messages.
 
 import { formatChannelPost, safeEscape } from './formatters.js';
-import { TELEGRAM_MEDIA_CAPTION_LIMIT, TELEGRAM_TEXT_MESSAGE_LIMIT } from './config.js';
+import {
+  TELEGRAM_MEDIA_CAPTION_LIMIT,
+  TELEGRAM_TEXT_MESSAGE_LIMIT,
+  ADD_LINK_BUTTON_TO_CHANNEL_POST,
+} from './config.js';
+import { t } from './i18n.js';
+
+/**
+ * Builds the optional inline URL button for a channel post.
+ * Returns undefined when flag is off or link_url is missing.
+ */
+export function buildChannelLinkReplyMarkup(event, {
+  addButton = ADD_LINK_BUTTON_TO_CHANNEL_POST,
+  lang = 'en',
+} = {}) {
+  if (!addButton) return undefined;
+  const linkUrl = (event?.linkUrl ?? event?.link_url ?? '').trim();
+  if (!linkUrl) return undefined;
+  const kind = event?.linkKind ?? event?.link_kind ?? 'info';
+  const validKind = ['join', 'register', 'apply', 'info'].includes(kind) ? kind : 'info';
+  return {
+    inline_keyboard: [
+      [{ text: t(`link.btn.${validKind}`, lang), url: linkUrl }],
+    ],
+  };
+}
 
 /**
  * Prepares the broadcast message payload and handles caption/text splitting without truncation.
  * Pure logic function for direct unit-testing.
  */
-export function prepareBroadcastPayload(event, useMarkdown = true) {
+export function prepareBroadcastPayload(event, useMarkdown = true, opts = {}) {
   const raw = event.raw_content || event.rawContent || {};
   const mediaType = raw.media_type || raw.mediaType || 'text';
   const fileIds = raw.file_ids || raw.fileIds || [];
   const isForwarded = Boolean(raw.is_forwarded);
   const isMedia = ['photo', 'video', 'document', 'animation'].includes(mediaType) && fileIds.length > 0;
+  const replyMarkup = buildChannelLinkReplyMarkup(event, opts);
 
   const rawPostText = formatChannelPost(event);
   const postText = useMarkdown
@@ -29,6 +55,7 @@ export function prepareBroadcastPayload(event, useMarkdown = true) {
         fileId: fileIds[0],
         mediaCaption: postText,
         followUpText: null,
+        replyMarkup,
       };
     }
 
@@ -51,6 +78,7 @@ export function prepareBroadcastPayload(event, useMarkdown = true) {
       fileId: fileIds[0],
       mediaCaption,
       followUpText: postText,
+      replyMarkup,
     };
   }
 
@@ -62,6 +90,7 @@ export function prepareBroadcastPayload(event, useMarkdown = true) {
       fileId: null,
       mainText: postText,
       followUpText: null,
+      replyMarkup,
     };
   }
 
@@ -74,6 +103,7 @@ export function prepareBroadcastPayload(event, useMarkdown = true) {
     fileId: null,
     mainText,
     followUpText,
+    replyMarkup,
   };
 }
 
@@ -96,6 +126,7 @@ export async function broadcastEventToChannel({ api, event, channelId }) {
         chat_id: channelId,
         caption: payload.mediaCaption || undefined,
         parse_mode: parseMode,
+        reply_markup: payload.replyMarkup,
       };
 
       if (payload.mediaType === 'photo') {
@@ -120,6 +151,7 @@ export async function broadcastEventToChannel({ api, event, channelId }) {
             text: payload.followUpText,
             reply_to_message_id: sentMsg.message_id,
             parse_mode: parseMode,
+            link_preview_options: { is_disabled: true },
           });
           extraMsgId = extra.message_id;
         } catch (e) {
@@ -138,6 +170,8 @@ export async function broadcastEventToChannel({ api, event, channelId }) {
       chat_id: channelId,
       text: payload.mainText,
       parse_mode: parseMode,
+      link_preview_options: { is_disabled: true },
+      reply_markup: payload.replyMarkup,
     });
 
     let extraMsgId = null;
@@ -148,6 +182,7 @@ export async function broadcastEventToChannel({ api, event, channelId }) {
           text: payload.followUpText,
           reply_to_message_id: mainMsg.message_id,
           parse_mode: parseMode,
+          link_preview_options: { is_disabled: true },
         });
         extraMsgId = extra.message_id;
       } catch (e) {
@@ -178,6 +213,7 @@ export async function updateChannelMessageInPlace({ api, event, channelId, messa
   const raw = event.raw_content || event.rawContent || {};
   const isMedia = ['photo', 'video', 'document', 'animation'].includes(raw.media_type) && (raw.file_ids || []).length > 0;
   const postText = formatChannelPost(event);
+  const linkMarkup = buildChannelLinkReplyMarkup(event) || { inline_keyboard: [] };
 
   try {
     if (isMedia) {
@@ -187,6 +223,7 @@ export async function updateChannelMessageInPlace({ api, event, channelId, messa
           message_id: messageId,
           caption: postText,
           parse_mode: 'Markdown',
+          reply_markup: linkMarkup,
         });
       } else {
         const isForwarded = Boolean(raw.is_forwarded);
@@ -204,6 +241,7 @@ export async function updateChannelMessageInPlace({ api, event, channelId, messa
           message_id: messageId,
           caption: shortCaption || undefined,
           parse_mode: 'Markdown',
+          reply_markup: linkMarkup,
         });
         if (extraMessageId) {
           await api.editMessageText({
@@ -211,6 +249,7 @@ export async function updateChannelMessageInPlace({ api, event, channelId, messa
             message_id: extraMessageId,
             text: postText,
             parse_mode: 'Markdown',
+            link_preview_options: { is_disabled: true },
           });
         }
       }
@@ -220,6 +259,8 @@ export async function updateChannelMessageInPlace({ api, event, channelId, messa
         message_id: messageId,
         text: postText.slice(0, TELEGRAM_TEXT_MESSAGE_LIMIT),
         parse_mode: 'Markdown',
+        link_preview_options: { is_disabled: true },
+        reply_markup: linkMarkup,
       });
     }
     return true;

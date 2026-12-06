@@ -8,11 +8,13 @@ import {
   parseEventDateTimeInput,
   getAddisComponents,
   addisToUnixSec,
+  nowSec,
 } from './time.js';
 import { formatPickerConfirmation, parseDateStr } from './datepicker.js';
 import { MAX_CUSTOM_NAME_LENGTH } from './config.js';
 
 export const SUBMISSION_STATES = {
+  PROGRAM_TYPE: 'sub:ptype',
   CONTENT: 'sub:content',
   TITLE: 'sub:title',
   CLUB: 'sub:club',
@@ -25,7 +27,16 @@ export const SUBMISSION_STATES = {
   PICK_MINUTE: 'sub:pick_minute',
   PICK_EXACT_MINUTE: 'sub:pick_exact_min',
   PICK_END: 'sub:pick_end',
+  WHERE: 'sub:where',
   LOCATION: 'sub:location',
+  LINK_URL: 'sub:link_url',
+  LINK_KIND: 'sub:link_kind',
+  NEEDS_REG: 'sub:needs_reg',
+  REG_LINK: 'sub:reg_link',
+  REG_DEADLINE_PROMPT: 'sub:reg_dl_prompt',
+  OPENS_ON_PROMPT: 'sub:opens_prompt',
+  ANN_DATE_PROMPT: 'sub:ann_date_prompt',
+  ANN_LINK_PROMPT: 'sub:ann_link_prompt',
   CONFIRM: 'sub:confirm',
   EDIT_FIELD: 'sub:edit_field',
 };
@@ -34,6 +45,7 @@ export const OWNER_STATES = {
   ADD_OFFICER_INPUT: 'own:add_officer',
   RM_OFFICER_INPUT: 'own:rm_officer',
   CREATE_CLUB_NAME: 'own:club_name',
+  CREATE_ORG_TYPE: 'own:org_type',
   CREATE_CLUB_GENRE: 'own:club_genre',
 };
 
@@ -184,10 +196,42 @@ export function extractTelegramIdFromMessage(message) {
   };
 }
 
+export function validateHttpUrl(urlStr) {
+  if (!urlStr || typeof urlStr !== 'string') {
+    return { valid: false, url: null };
+  }
+  const trimmed = urlStr.trim();
+  if (!trimmed || /\s/.test(trimmed)) {
+    return { valid: false, url: null };
+  }
+  const schemeMatch = trimmed.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//);
+  if (!schemeMatch) {
+    return { valid: false, url: null };
+  }
+  const scheme = schemeMatch[1].toLowerCase();
+  if (scheme !== 'http' && scheme !== 'https') {
+    return { valid: false, url: null };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      return { valid: false, url: null };
+    }
+    return { valid: true, url: trimmed };
+  } catch (e) {
+    return { valid: false, url: null };
+  }
+}
+
 /**
  * Builds full structured submission preview text.
  */
 export function renderSubmissionPreview(sub, isDirectPublish = false) {
+  const pType = sub.program_type || sub.programType || 'event';
+  const typeLabel = pType === 'opportunity'
+    ? '🎓 Opportunity / Sign-up'
+    : (pType === 'announcement' ? '📢 Announcement' : '📅 Event');
+
   const titleEsc = safeEscape(sub.title || 'Untitled');
   let clubEsc = safeEscape(sub.club_name || sub.clubName || 'Not Selected');
   if (sub.is_custom_club || sub.isCustomClub) {
@@ -199,9 +243,13 @@ export function renderSubmissionPreview(sub, isDirectPublish = false) {
     catEsc += ' _(Custom / Unlisted)_';
   }
 
-  const dtDisplay = sub.start_datetime ? formatPickerConfirmation(sub.start_datetime) : 'Not Set';
+  const dtDisplay = sub.start_datetime ? formatPickerConfirmation(sub.start_datetime) : null;
   const endDisplay = sub.end_datetime ? formatPickerConfirmation(sub.end_datetime) : null;
-  const locationEsc = safeEscape(sub.location || 'Not Set');
+  const dlDisplay = sub.deadline_datetime ? formatPickerConfirmation(sub.deadline_datetime) : null;
+  const isOnline = Boolean(sub.is_online || sub.isOnline);
+  const locationEsc = safeEscape(sub.location || '');
+  const linkUrl = (sub.link_url || sub.linkUrl || '').trim();
+  const linkKind = sub.link_kind || sub.linkKind || 'info';
 
   const raw = sub.raw_content || sub.rawContent || {};
   const mediaType = (raw.media_type || raw.mediaType || 'None');
@@ -210,15 +258,33 @@ export function renderSubmissionPreview(sub, isDirectPublish = false) {
   const lines = [
     '🔍 *SUBMISSION PREVIEW*',
     '────────────────────────────',
+    `📋 *Type:* ${typeLabel}`,
     `📌 *Title:* ${titleEsc}`,
-    `🏛️ *Host Club:* ${clubEsc}`,
-    `🏷️ *Category:* ${catEsc}`,
-    `📅 *Date & Time:* ${safeEscape(dtDisplay)}`,
+    `🏛️ *Organizer:* ${clubEsc}`,
   ];
+  if (pType !== 'announcement') {
+    lines.push(`🏷️ *Category:* ${catEsc}`);
+  }
+  if (dtDisplay) {
+    const dtLabel = pType === 'opportunity' ? 'Opens On' : (pType === 'announcement' ? 'Relevant Date' : 'Date & Time');
+    lines.push(`📅 *${dtLabel}:* ${safeEscape(dtDisplay)}`);
+  }
   if (endDisplay) {
     lines.push(`🏁 *End Time:* ${safeEscape(endDisplay)}`);
   }
-  lines.push(`📍 *Venue:* ${locationEsc}`);
+  if (dlDisplay) {
+    lines.push(`⏰ *Deadline:* ${safeEscape(dlDisplay)}`);
+  }
+  if (pType === 'event') {
+    const modeLabel = isOnline ? (locationEsc ? '🏫🌐 Both (Physical & Online)' : '🌐 Online') : '🏫 Physical';
+    lines.push(`📍 *Mode:* ${modeLabel}`);
+  }
+  if (locationEsc) {
+    lines.push(`📍 *Venue:* ${locationEsc}`);
+  }
+  if (linkUrl) {
+    lines.push(`🔗 *Link (${safeEscape(linkKind)}):* ${safeEscape(linkUrl)}`);
+  }
   lines.push(`📷 *Media Attached:* ${mediaDisplay}`);
 
   const caption = (raw.caption || '').trim();
@@ -334,7 +400,69 @@ export function processCustomCategoryInput(draft, catNameText) {
     return { nextState: SUBMISSION_STATES.CONFIRM, draft: updatedDraft };
   }
 
-  return { nextState: SUBMISSION_STATES.PICK_DATE, draft: updatedDraft };
+  const pType = updatedDraft.program_type || 'event';
+  if (pType === 'opportunity') {
+    return { nextState: SUBMISSION_STATES.PICK_DATE, draft: { ...updatedDraft, picker_target: 'deadline' } };
+  }
+  return { nextState: SUBMISSION_STATES.PICK_DATE, draft: { ...updatedDraft, picker_target: 'start' } };
+}
+
+/**
+ * Applies the Where choice (physical, online, both) for Event submissions.
+ */
+export function applyWhereChoice(draft, choice) {
+  const updated = { ...draft, where_choice: choice };
+  if (choice === 'physical') {
+    updated.is_online = false;
+    return { nextState: SUBMISSION_STATES.LOCATION, draft: updated };
+  }
+  if (choice === 'online') {
+    updated.is_online = true;
+    updated.location = '';
+    return { nextState: SUBMISSION_STATES.LINK_URL, draft: updated };
+  }
+  // both
+  updated.is_online = true;
+  return { nextState: SUBMISSION_STATES.LOCATION, draft: updated };
+}
+
+/**
+ * Validates and stores a link URL.
+ */
+export function processLinkInput(draft, urlText) {
+  const { valid, url } = validateHttpUrl(urlText);
+  if (!valid) {
+    return { error: 'invalid_url' };
+  }
+  const updated = { ...draft, link_url: url };
+  if (draft.editing_from_preview && draft.link_kind) {
+    delete updated.editing_from_preview;
+    delete updated.editing_field;
+    return { nextState: SUBMISSION_STATES.CONFIRM, draft: updated };
+  }
+  if (draft.is_reg_link) {
+    delete updated.is_reg_link;
+    updated.link_kind = 'register';
+    return { nextState: SUBMISSION_STATES.REG_DEADLINE_PROMPT, draft: updated };
+  }
+  return { nextState: SUBMISSION_STATES.LINK_KIND, draft: updated };
+}
+
+/**
+ * Stores the selected link kind and determines next state.
+ */
+export function applyLinkKind(draft, kind) {
+  const updated = { ...draft, link_kind: kind };
+  if (updated.editing_from_preview) {
+    delete updated.editing_from_preview;
+    delete updated.editing_field;
+    return { nextState: SUBMISSION_STATES.CONFIRM, draft: updated };
+  }
+  const pType = updated.program_type || 'event';
+  if (pType === 'event') {
+    return { nextState: SUBMISSION_STATES.NEEDS_REG, draft: updated };
+  }
+  return { nextState: SUBMISSION_STATES.CONFIRM, draft: updated };
 }
 
 /**
@@ -352,8 +480,41 @@ function clearPickerScratch(draft) {
 /**
  * Finalizes a picked unix timestamp for either start_datetime or end_datetime.
  */
-export function finalizePickedDateTime(draft, unixSec) {
-  const target = draft.picker_target === 'end' ? 'end' : 'start';
+export function finalizePickedDateTime(draft, unixSec, referenceSec = nowSec()) {
+  const target = draft.picker_target || 'start';
+
+  if (target === 'deadline') {
+    if (unixSec <= referenceSec) {
+      return { error: 'deadline_in_past' };
+    }
+    const updatedDraft = clearPickerScratch({
+      ...draft,
+      deadline_datetime: unixSec,
+    });
+    if (updatedDraft.editing_from_preview) {
+      delete updatedDraft.editing_from_preview;
+      delete updatedDraft.editing_field;
+      return { nextState: SUBMISSION_STATES.CONFIRM, draft: updatedDraft };
+    }
+    const pType = updatedDraft.program_type || 'event';
+    if (pType === 'opportunity') {
+      return { nextState: SUBMISSION_STATES.OPENS_ON_PROMPT, draft: updatedDraft };
+    }
+    return { nextState: SUBMISSION_STATES.CONFIRM, draft: updatedDraft };
+  }
+
+  if (target === 'opens_on') {
+    const updatedDraft = clearPickerScratch({
+      ...draft,
+      start_datetime: unixSec,
+    });
+    if (updatedDraft.editing_from_preview) {
+      delete updatedDraft.editing_from_preview;
+      delete updatedDraft.editing_field;
+      return { nextState: SUBMISSION_STATES.CONFIRM, draft: updatedDraft };
+    }
+    return { nextState: SUBMISSION_STATES.LINK_URL, draft: updatedDraft };
+  }
 
   if (target === 'end') {
     if (draft.start_datetime && unixSec <= draft.start_datetime) {
@@ -368,7 +529,7 @@ export function finalizePickedDateTime(draft, unixSec) {
       delete updatedDraft.editing_field;
       return { nextState: SUBMISSION_STATES.CONFIRM, draft: updatedDraft };
     }
-    return { nextState: SUBMISSION_STATES.LOCATION, draft: updatedDraft };
+    return { nextState: SUBMISSION_STATES.WHERE, draft: updatedDraft };
   }
 
   const updatedDraft = clearPickerScratch({
@@ -385,6 +546,10 @@ export function finalizePickedDateTime(draft, unixSec) {
     return { nextState: SUBMISSION_STATES.CONFIRM, draft: updatedDraft };
   }
 
+  const pType = updatedDraft.program_type || 'event';
+  if (pType === 'announcement') {
+    return { nextState: SUBMISSION_STATES.ANN_LINK_PROMPT, draft: updatedDraft };
+  }
   return { nextState: SUBMISSION_STATES.PICK_END, draft: updatedDraft };
 }
 
@@ -416,7 +581,7 @@ export function applyEndDuration(draft, durationKey) {
   const updatedDraft = clearPickerScratch(draft);
   if (durationKey === 'skip') {
     updatedDraft.end_datetime = null;
-    return { nextState: SUBMISSION_STATES.LOCATION, draft: updatedDraft };
+    return { nextState: SUBMISSION_STATES.WHERE, draft: updatedDraft };
   }
   const start = Number(draft.start_datetime);
   if (!start) {
@@ -429,14 +594,14 @@ export function applyEndDuration(draft, durationKey) {
       return { error: 'end_before_start' };
     }
     updatedDraft.end_datetime = eodSec;
-    return { nextState: SUBMISSION_STATES.LOCATION, draft: updatedDraft };
+    return { nextState: SUBMISSION_STATES.WHERE, draft: updatedDraft };
   }
   const mins = parseInt(durationKey, 10);
   if (![60, 120, 180].includes(mins)) {
     return { error: 'invalid_duration' };
   }
   updatedDraft.end_datetime = start + mins * 60;
-  return { nextState: SUBMISSION_STATES.LOCATION, draft: updatedDraft };
+  return { nextState: SUBMISSION_STATES.WHERE, draft: updatedDraft };
 }
 
 /**
@@ -498,6 +663,20 @@ export function processLocationInput(draft, locText) {
     ...draft,
     location: clean,
   };
+
+  if (updatedDraft.editing_from_preview) {
+    delete updatedDraft.editing_from_preview;
+    delete updatedDraft.editing_field;
+    return { nextState: SUBMISSION_STATES.CONFIRM, draft: updatedDraft };
+  }
+
+  if (updatedDraft.where_choice === 'both') {
+    return { nextState: SUBMISSION_STATES.LINK_URL, draft: updatedDraft };
+  }
+
+  if ((updatedDraft.program_type || 'event') === 'event') {
+    return { nextState: SUBMISSION_STATES.NEEDS_REG, draft: updatedDraft };
+  }
 
   return { nextState: SUBMISSION_STATES.CONFIRM, draft: updatedDraft };
 }

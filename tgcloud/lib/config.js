@@ -9,6 +9,9 @@ export const CHANNEL_ID = -1004211514766; // PLACEHOLDER: Replace with channel u
 // Used by lib/links.js to build "Read more" links to channel posts.
 export const CHANNEL_USERNAME = '';
 
+// Attach an inline URL button (e.g. "🔗 Join online", "📝 Register") to channel posts when link_url is set.
+export const ADD_LINK_BUTTON_TO_CHANNEL_POST = true;
+
 /**
  * Checks if a config value is set and not a placeholder or default zero/empty.
  */

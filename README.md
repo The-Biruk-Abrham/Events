@@ -59,7 +59,7 @@ In Telegram, open your private chat with the bot as Owner and send:
 ```
 /setup
 ```
-The bot calls `api.setMyCommands` to register the official command menu (`/start`, `/today`, `/week`, `/events`, `/submit`, `/cancel`, `/whoami`, `/chatid`, `/help`).
+The bot calls `api.setMyCommands` to register the official command menu (`/start`, `/today`, `/week`, `/online`, `/deadlines`, `/opportunities`, `/events`, `/submit`, `/cancel`, `/whoami`, `/chatid`, `/help`).
 
 ### 8. Seed Development Data
 As the bot Owner, send:

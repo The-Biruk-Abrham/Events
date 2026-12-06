@@ -238,11 +238,11 @@ describe('State Machine & Submission Flows', () => {
     assert.equal(ok.draft.start_datetime, addisToUnixSec(2026, 12, 7, 14, 25));
 
     const dur2h = applyEndDuration(ok.draft, '120');
-    assert.equal(dur2h.nextState, SUBMISSION_STATES.LOCATION);
+    assert.equal(dur2h.nextState, SUBMISSION_STATES.WHERE);
     assert.equal(dur2h.draft.end_datetime, ok.draft.start_datetime + 7200);
 
     const durSkip = applyEndDuration(ok.draft, 'skip');
-    assert.equal(durSkip.nextState, SUBMISSION_STATES.LOCATION);
+    assert.equal(durSkip.nextState, SUBMISSION_STATES.WHERE);
     assert.equal(durSkip.draft.end_datetime, null);
   });
 });

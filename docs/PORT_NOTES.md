@@ -85,5 +85,9 @@ Features that depended on Celery, Redis, or background schedulers in Python (suc
 - **Subscriptions & Reminders**: Requires scheduled background jobs.
 - **Weekly Digest Broadcast**: Requires scheduled cron triggers.
 - **Amharic Language Toggle**: Reserved for a future localization milestone.
-- **Program Types & Deadlines Expansion**: Deferred; existing event model preserved with high fidelity.
+- **Program Types, Online Events, Deadlines & Sign-up Links (Implemented)**:
+  - `events.start_datetime` remains `NOT NULL`; for `opportunity` and `announcement` rows it stores the "opens on" / relevant date if provided, or the submission timestamp otherwise.
+  - `events.program_type` (`'event'`, `'opportunity'`, `'announcement'`), `deadline_datetime`, `is_online`, `link_url`, and `link_kind` were added additively with `idx_events_program_status_deadline`.
+  - `clubs.category_type` is reused for `'office'` vs `'club'` under the unified "Organizer" UX.
+  - Expiry is evaluated at query time (`deadline_datetime > now`); records and channel posts are never deleted.
 - **Mini App Frontend**: Endpoints and static serving are supported by the platform, but deferred until the web UI is developed.

@@ -33,8 +33,13 @@ export const events = table('events', {
   categoryId: integer('category_id'),
   customCategory: text('custom_category').default(''),
   title: text('title').notNull(),
+  programType: text('program_type').notNull().default('event'),
   startDatetime: integer('start_datetime').notNull(),
   endDatetime: integer('end_datetime'),
+  deadlineDatetime: integer('deadline_datetime'),
+  isOnline: boolean('is_online').default(false),
+  linkUrl: text('link_url'),
+  linkKind: text('link_kind'),
   location: text('location').notNull().default(''),
   rawContent: json('raw_content'),
   status: text('status').notNull().default('pending'),
@@ -46,6 +51,7 @@ export const events = table('events', {
   approvedBy: text('approved_by'),
 }, (t) => ({
   statusStartIdx: index('idx_events_status_start').on(t.status, t.startDatetime),
+  programStatusDeadlineIdx: index('idx_events_program_status_deadline').on(t.programType, t.status, t.deadlineDatetime),
 }));
 
 export const admins = table('admins', {

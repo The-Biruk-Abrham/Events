@@ -30,6 +30,17 @@ This checklist guides manual end-to-end verification of all bot behaviors, role 
   - Verify `🏠 Main Menu` returns to the main menu.
 - [ ] Tap [🗓️ This Week] or run `/week`:
   - Verify header with date range and total count, bold day headers (`Today`, `Tomorrow`, `<Weekday> <day> <month>`), empty days skipped, and pagination when needed.
+- [ ] Tap [🌐 Online] or run `/online`:
+  - Verify upcoming online events appear soonest-first with `🌐 Online` badge and pagination.
+- [ ] Tap [⏰ Deadlines] or run `/deadlines`:
+  - Verify open items with a deadline appear soonest-first with deadline timestamp and remaining time (`⏳ Xd Yh left`); expired items are excluded.
+- [ ] Tap [🎓 Opportunities] or run `/opportunities`:
+  - Verify category filter (`🌐 All Categories` or specific category) and paginated open opportunities.
+- [ ] Submission Program Types & Links:
+  - Test `/submit` -> `📅 Event` -> `Where` (`Physical` / `Online` / `Both`) -> link validation (`http://` / `https://` only) -> optional registration link + deadline.
+  - Test `/submit` -> `🎓 Opportunity / Sign-up` -> required deadline (rejects past deadlines, supports `End of day`) -> optional opens-on -> link + kind.
+  - Test `/submit` -> `📢 Announcement` -> optional relevant date -> optional link + kind.
+  - Verify channel posts attach the inline URL button (`🔗 Join online`, `📝 Register`, `🎓 Apply`, `ℹ️ More info`) when `ADD_LINK_BUTTON_TO_CHANNEL_POST` is `true`, including on in-place edits and long-caption media reply splits.
 - [ ] Tap [🏷️ Browse by Category] or run `/events`:
   - Verify 2-column grid of categories.
   - Tap a category (e.g. `🎓 Academic`): verify HTML event cards display with dates, pagination, and `🔙 Categories`.
