@@ -1,0 +1,24 @@
+// tests/payloads/message_link_url.json5
+// Sample message sending a URL during the link_url submission step (for `npx tgcloud run handlers/message tests/payloads/message_link_url.json5`)
+{
+  message_id: 120,
+  from: {
+    id: 111222,
+    is_bot: false,
+    first_name: "Abebe",
+    username: "abebek"
+  },
+  chat: {
+    id: 111222,
+    type: "private"
+  },
+  date: 1788555600,
+  text: "https://forms.gle/example",
+  entities: [
+    {
+      offset: 0,
+      length: 25,
+      type: "url"
+    }
+  ]
+}

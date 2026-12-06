@@ -200,27 +200,64 @@ export function validateHttpUrl(urlStr) {
   if (!urlStr || typeof urlStr !== 'string') {
     return { valid: false, url: null };
   }
-  const trimmed = urlStr.trim();
-  if (!trimmed || /\s/.test(trimmed)) {
+  const trimmed = urlStr.replace(/^[\s\u200B-\u200D\uFEFF]+|[\s\u200B-\u200D\uFEFF]+$/g, '');
+  if (!trimmed || trimmed.length > 2000 || /[\s\x00-\x1F\x7F]/.test(trimmed)) {
     return { valid: false, url: null };
   }
-  const schemeMatch = trimmed.match(/^([a-zA-Z][a-zA-Z0-9+.-]*):\/\//);
+
+  const schemeMatch = trimmed.match(/^(https?):\/\/(.*)$/i);
   if (!schemeMatch) {
     return { valid: false, url: null };
   }
+
   const scheme = schemeMatch[1].toLowerCase();
-  if (scheme !== 'http' && scheme !== 'https') {
+  const rest = schemeMatch[2];
+  if (!rest) {
     return { valid: false, url: null };
   }
-  try {
-    const parsed = new URL(trimmed);
-    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+
+  // Split authority from optional /path, ?query, #fragment
+  const delimIdx = rest.search(/[/?#]/);
+  const authority = delimIdx === -1 ? rest : rest.slice(0, delimIdx);
+  const suffix = delimIdx === -1 ? '' : rest.slice(delimIdx);
+
+  if (!authority) {
+    return { valid: false, url: null };
+  }
+
+  // Optional :port
+  const colonIdx = authority.indexOf(':');
+  let host = authority;
+  let portPart = '';
+  if (colonIdx !== -1) {
+    // Reject multiple colons
+    if (authority.indexOf(':', colonIdx + 1) !== -1) {
       return { valid: false, url: null };
     }
-    return { valid: true, url: trimmed };
-  } catch (e) {
+    host = authority.slice(0, colonIdx);
+    portPart = authority.slice(colonIdx + 1);
+    if (!/^\d{1,5}$/.test(portPart)) {
+      return { valid: false, url: null };
+    }
+    const portNum = parseInt(portPart, 10);
+    if (portNum < 1 || portNum > 65535) {
+      return { valid: false, url: null };
+    }
+  }
+
+  // Host must contain at least one dot and valid labels
+  if (!host || !host.includes('.') || host.startsWith('.') || host.endsWith('.') || host.includes('..')) {
     return { valid: false, url: null };
   }
+  const labels = host.split('.');
+  for (const label of labels) {
+    if (!/^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?$/.test(label)) {
+      return { valid: false, url: null };
+    }
+  }
+
+  const normalized = `${scheme}://${authority}${suffix}`;
+  return { valid: true, url: normalized };
 }
 
 /**

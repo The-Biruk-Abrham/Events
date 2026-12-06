@@ -26,15 +26,42 @@ import { addisToUnixSec, getTodayRange, getWeekRange } from '../tgcloud/lib/time
 describe('Program Types, Online Events, Deadlines & Channel Link Buttons', () => {
   const refSec = addisToUnixSec(2026, 12, 6, 12, 0);
 
-  it('validates http and https URLs and rejects javascript:, other schemes, and missing host', () => {
-    assert.equal(validateHttpUrl('https://forms.gle/abc123').valid, true);
-    assert.equal(validateHttpUrl('http://aastu.edu.et/apply').valid, true);
-    assert.equal(validateHttpUrl('javascript:alert(1)').valid, false);
-    assert.equal(validateHttpUrl('ftp://example.com/file').valid, false);
-    assert.equal(validateHttpUrl('data:text/html,hi').valid, false);
-    assert.equal(validateHttpUrl('https://').valid, false);
-    assert.equal(validateHttpUrl('not a url').valid, false);
-    assert.equal(validateHttpUrl('').valid, false);
+  it('validates http and https URLs without global URL and rejects invalid schemes, missing dot, spaces, and >2000 chars', () => {
+    const originalURL = globalThis.URL;
+    globalThis.URL = undefined;
+    try {
+      assert.deepEqual(validateHttpUrl('https://en.wikipedia.org/wiki/Cat'), {
+        valid: true,
+        url: 'https://en.wikipedia.org/wiki/Cat',
+      });
+      assert.deepEqual(validateHttpUrl('https://forms.gle/example'), {
+        valid: true,
+        url: 'https://forms.gle/example',
+      });
+      assert.deepEqual(validateHttpUrl('http://aastu.edu.et:8080/apply?cohort=2026&track=ai#form'), {
+        valid: true,
+        url: 'http://aastu.edu.et:8080/apply?cohort=2026&track=ai#form',
+      });
+      assert.deepEqual(validateHttpUrl('  HTTPS://Forms.Gle/Example  \n'), {
+        valid: true,
+        url: 'HTTPS://Forms.Gle/Example'.replace(/^HTTPS:/, 'https:'),
+      });
+
+      // Rejected cases
+      assert.equal(validateHttpUrl('http://localhost:3000/test').valid, false);
+      assert.equal(validateHttpUrl('https://intranet/page').valid, false);
+      assert.equal(validateHttpUrl('javascript:alert(1)').valid, false);
+      assert.equal(validateHttpUrl('data:text/html,hi').valid, false);
+      assert.equal(validateHttpUrl('file:///etc/passwd').valid, false);
+      assert.equal(validateHttpUrl('ftp://example.com/file').valid, false);
+      assert.equal(validateHttpUrl('https://').valid, false);
+      assert.equal(validateHttpUrl('https://example.com/has space').valid, false);
+      assert.equal(validateHttpUrl('https://example.com/' + 'a'.repeat(2000)).valid, false);
+      assert.equal(validateHttpUrl('not a url').valid, false);
+      assert.equal(validateHttpUrl('').valid, false);
+    } finally {
+      globalThis.URL = originalURL;
+    }
   });
 
   it('supports End of day deadline parsing and rejects deadlines in the past', () => {
