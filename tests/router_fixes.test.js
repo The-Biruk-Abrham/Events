@@ -189,9 +189,11 @@ registerHooks({
   },
 });
 
-const { handleCallbackQueryUpdate } = await import('../tgcloud/lib/router.js');
+const { handleMessageUpdate, handleCallbackQueryUpdate } = await import('../tgcloud/lib/router.js');
 const { createEvent, finalizeBroadcastRetry } = await import('../tgcloud/lib/services/events.js');
-const { SUBMISSION_STATES } = await import('../tgcloud/lib/state_machine.js');
+const { addAdmin, removeAdmin, getActiveAdmins } = await import('../tgcloud/lib/services/admins.js');
+const { OWNER_ID } = await import('../tgcloud/lib/config.js');
+const { SUBMISSION_STATES, OWNER_STATES } = await import('../tgcloud/lib/state_machine.js');
 
 function resetDb() {
   state.tables = {
@@ -356,5 +358,52 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     const staleAck = state.apiCalls.find((c) => c.method === 'answerCallbackQuery');
     assert.equal(staleAck.params.show_alert, true);
     assert.match(staleAck.params.text, /expired/i);
+  });
+
+  it('5. Owner can add, list, and remove Admin Group moderators while non-owners are denied', async () => {
+    // Non-owner cannot add or remove admins
+    await assert.rejects(() => addAdmin(5001, 7777, 'Hana'), (err) => err.isUserFacing === true);
+    await assert.rejects(() => removeAdmin(5001, 6001), (err) => err.isUserFacing === true);
+
+    await handleMessageUpdate({
+      from: { id: 5001, first_name: 'Rep' },
+      chat: { id: 5001, type: 'private' },
+      text: '/add_admin',
+    }, {});
+    assert.match(state.apiCalls[0].params.text, /Access Denied/);
+
+    // Owner adds moderator via /add_admin + forwarded user message
+    state.apiCalls = [];
+    await handleMessageUpdate({
+      from: { id: OWNER_ID, first_name: 'Owner' },
+      chat: { id: OWNER_ID, type: 'private' },
+      text: '/add_admin',
+    }, {});
+    assert.equal(state.tables.sessions.find((s) => s.userId === OWNER_ID).state, OWNER_STATES.ADD_ADMIN_INPUT);
+
+    await handleMessageUpdate({
+      from: { id: OWNER_ID, first_name: 'Owner' },
+      chat: { id: OWNER_ID, type: 'private' },
+      forward_origin: { type: 'user', sender_user: { id: 7777, first_name: 'Hana', last_name: 'T' } },
+    }, {});
+    const activeAfterAdd = await getActiveAdmins();
+    assert.ok(activeAfterAdd.some((a) => a.telegramId === 7777 && a.name === 'Hana T'));
+
+    // /admins lists active moderators
+    state.apiCalls = [];
+    await handleMessageUpdate({
+      from: { id: OWNER_ID, first_name: 'Owner' },
+      chat: { id: OWNER_ID, type: 'private' },
+      text: '/admins',
+    }, {});
+    assert.match(state.apiCalls[0].params.text, /7777/);
+    assert.match(state.apiCalls[0].params.text, /Hana T/);
+
+    // Owner removes moderator via own:rma:7777 callback
+    state.apiCalls = [];
+    await handleCallbackQueryUpdate(makeQuery(OWNER_ID, 'own:rma:7777'), {});
+    const activeAfterRm = await getActiveAdmins();
+    assert.equal(activeAfterRm.some((a) => a.telegramId === 7777), false);
+    assert.match(state.apiCalls.find((c) => c.method === 'editMessageText').params.text, /Moderator Removed/);
   });
 });

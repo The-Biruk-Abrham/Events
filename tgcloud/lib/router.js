@@ -42,6 +42,7 @@ import {
   buildAdminEditFieldKeyboard,
   buildOwnerClubPickerKeyboard,
   buildOwnerOfficersListKeyboard,
+  buildOwnerAdminsListKeyboard,
   buildClubGenreKeyboard,
   buildRetryBroadcastKeyboard,
 } from './keyboards.js';
@@ -66,6 +67,7 @@ import {
   addOfficer,
   removeOfficer,
 } from './services/officers.js';
+import { getActiveAdmins, addAdmin, removeAdmin } from './services/admins.js';
 import { getSession, setSession, clearSession, transitionSession } from './session.js';
 import {
   SUBMISSION_STATES,
@@ -750,6 +752,71 @@ export async function handleMessageUpdate(message, ctx) {
   }
 
   // 10. Owner Direct Commands
+  if (text === '/add_admin') {
+    if (!isConfigured(OWNER_ID)) {
+      await api.sendMessage({ chat_id: chatId, text: t('config.owner_not_configured', 'en') });
+      return;
+    }
+    if (!isOwner(userId)) {
+      await api.sendMessage({ chat_id: chatId, text: t('common.access_denied', 'en') });
+      return;
+    }
+    await setSession(userId, OWNER_STATES.ADD_ADMIN_INPUT, {});
+    await api.sendMessage({ chat_id: chatId, text: t('owner.add_admin_prompt', 'en'), parse_mode: 'Markdown' });
+    return;
+  }
+
+  if (text === '/remove_admin') {
+    if (!isConfigured(OWNER_ID)) {
+      await api.sendMessage({ chat_id: chatId, text: t('config.owner_not_configured', 'en') });
+      return;
+    }
+    if (!isOwner(userId)) {
+      await api.sendMessage({ chat_id: chatId, text: t('common.access_denied', 'en') });
+      return;
+    }
+    const activeAdmins = await getActiveAdmins();
+    if (activeAdmins.length === 0) {
+      await api.sendMessage({ chat_id: chatId, text: t('owner.no_admins', 'en') });
+      return;
+    }
+    await setSession(userId, OWNER_STATES.RM_ADMIN_INPUT, {});
+    const kb = buildOwnerAdminsListKeyboard(activeAdmins);
+    await api.sendMessage({
+      chat_id: chatId,
+      text: t('owner.remove_admin_prompt', 'en', { count: activeAdmins.length }),
+      parse_mode: 'Markdown',
+      reply_markup: kb,
+    });
+    return;
+  }
+
+  if (text === '/admins') {
+    if (!isConfigured(OWNER_ID)) {
+      await api.sendMessage({ chat_id: chatId, text: t('config.owner_not_configured', 'en') });
+      return;
+    }
+    if (!isOwner(userId)) {
+      await api.sendMessage({ chat_id: chatId, text: t('common.access_denied', 'en') });
+      return;
+    }
+    const activeAdmins = await getActiveAdmins();
+    const lines = [
+      t('owner.all_admins_title', 'en'),
+      `• 👑 Owner: \`${OWNER_ID}\``,
+    ];
+    if (activeAdmins.length === 0) {
+      lines.push('\n_No additional moderators registered._');
+    } else {
+      for (const adm of activeAdmins) {
+        const nameStr = adm.name ? ` (${safeEscape(adm.name)})` : '';
+        lines.push(`• 🛡️ \`${adm.telegramId}\`${nameStr} — _${safeEscape(adm.permissionLevel || 'moderator')}_`);
+      }
+    }
+    await api.sendMessage({ chat_id: chatId, text: lines.join('\n'), parse_mode: 'Markdown' });
+    return;
+  }
+
   if (text === '/add_club_admin') {
     if (!isConfigured(OWNER_ID)) {
       await api.sendMessage({ chat_id: chatId, text: t('config.owner_not_configured', 'en') });
@@ -923,6 +990,50 @@ export async function handleMessageUpdate(message, ctx) {
           officerId: targetId,
           count: officers.length,
           officersList: officersListStr,
+        });
+        await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown' });
+      } catch (err) {
+        await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
+      }
+      return;
+    }
+
+    if (state === OWNER_STATES.ADD_ADMIN_INPUT) {
+      const { id: targetId, name: targetName, error } = extractTelegramIdFromMessage(message);
+      if (error) {
+        await api.sendMessage({ chat_id: chatId, text: error, parse_mode: 'Markdown' });
+        return;
+      }
+      try {
+        const cleanName = targetName && !targetName.startsWith('ID `') ? targetName : '';
+        await addAdmin(userId, targetId, cleanName, 'moderator');
+        await clearSession(userId);
+        const activeAdmins = await getActiveAdmins();
+        const reply = t('owner.admin_added_success', 'en', {
+          adminId: targetId,
+          adminDisplay: safeEscape(targetName || String(targetId)),
+          count: activeAdmins.length,
+        });
+        await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown' });
+      } catch (err) {
+        await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
+      }
+      return;
+    }
+
+    if (state === OWNER_STATES.RM_ADMIN_INPUT) {
+      const { id: targetId, error } = extractTelegramIdFromMessage(message);
+      if (error) {
+        await api.sendMessage({ chat_id: chatId, text: error, parse_mode: 'Markdown' });
+        return;
+      }
+      try {
+        await removeAdmin(userId, targetId);
+        await clearSession(userId);
+        const activeAdmins = await getActiveAdmins();
+        const reply = t('owner.admin_removed_success', 'en', {
+          adminId: targetId,
+          count: activeAdmins.length,
         });
         await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown' });
       } catch (err) {
@@ -2586,6 +2697,44 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       await ack();
       await setSession(userId, OWNER_STATES.CREATE_CLUB_NAME, {});
       await safeEditQueryMessage(query, t('owner.register_club_step1', 'en'));
+      return;
+    }
+
+    if (data === 'own:add_mod') {
+      await ack();
+      await setSession(userId, OWNER_STATES.ADD_ADMIN_INPUT, {});
+      await safeEditQueryMessage(query, t('owner.add_admin_prompt', 'en'));
+      return;
+    }
+
+    if (data === 'own:rm_mod') {
+      await ack();
+      const activeAdmins = await getActiveAdmins();
+      if (activeAdmins.length === 0) {
+        await safeEditQueryMessage(query, t('owner.no_admins', 'en'));
+        return;
+      }
+      await setSession(userId, OWNER_STATES.RM_ADMIN_INPUT, {});
+      const kb = buildOwnerAdminsListKeyboard(activeAdmins);
+      await safeEditQueryMessage(query, t('owner.remove_admin_prompt', 'en', { count: activeAdmins.length }), kb);
+      return;
+    }
+
+    if (data.startsWith('own:rma:')) {
+      await ack();
+      const targetId = parseInt(data.split(':')[2], 10);
+      try {
+        await removeAdmin(userId, targetId);
+        await clearSession(userId);
+        const activeAdmins = await getActiveAdmins();
+        const reply = t('owner.admin_removed_success', 'en', {
+          adminId: targetId,
+          count: activeAdmins.length,
+        });
+        await safeEditQueryMessage(query, reply);
+      } catch (err) {
+        await safeEditQueryMessage(query, formatUserError(err));
+      }
       return;
     }
 

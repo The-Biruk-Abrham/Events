@@ -62,7 +62,10 @@ export default {
     '• `/add_club` — Register a new university organizer (club or office)\n' +
     '• `/add_club_admin` — Add a verified organizer representative\n' +
     '• `/remove_club_admin` — Remove an organizer representative\n' +
-    '• `/officers` — View all verified organizer representatives\n',
+    '• `/officers` — View all verified organizer representatives\n' +
+    '• `/add_admin` — Add an Admin Group moderator\n' +
+    '• `/remove_admin` — Remove an Admin Group moderator\n' +
+    '• `/admins` — View all active moderators\n',
 
   // Buttons on Start Keyboard
   'btn.today': "☀️ Today's Events",
@@ -75,6 +78,8 @@ export default {
   'btn.add_club_admin': '➕ Add Representative',
   'btn.remove_club_admin': '➖ Remove Representative',
   'btn.register_club': '🏛️ Register New Organizer',
+  'btn.add_admin': '🛡️ Add Moderator',
+  'btn.remove_admin': '🗑️ Remove Moderator',
 
   // Browsing Events (HTML)
   'events.today_empty': ({ dateLabel }) =>
@@ -373,6 +378,28 @@ export default {
     '✨ This organizer is now listed in the system. You can assign verified representatives to it anytime using `➕ Add Representative`.',
   'owner.all_officers_title': '👥 *Registered Clubs & Verified Representatives:*',
   'owner.no_clubs': '⚠️ No registered clubs found in database.',
+  'owner.add_admin_prompt':
+    '🛡️ *Owner Portal — Add Admin Group Moderator*\n\n' +
+    'Please provide the moderator\'s Telegram account:\n\n' +
+    '1️⃣ *Forward a message* from that person to this chat _(Recommended)_, or\n' +
+    '2️⃣ *Type their numeric Telegram ID* directly (e.g. `123456789`).\n\n' +
+    '_Moderators can approve/reject pending posts in the Admin Group and publish directly._\n' +
+    '_Send /cancel anytime to exit._',
+  'owner.admin_added_success': ({ adminId, adminDisplay, count }) =>
+    '✅ *Moderator Added!*\n\n' +
+    `🛡️ *Moderator:* \`${adminId}\` (${adminDisplay})\n` +
+    `👥 *Total Active Moderators:* ${count}\n\n` +
+    'They can now approve/reject submissions in the Admin Group and publish directly.',
+  'owner.remove_admin_prompt': ({ count }) =>
+    `🗑️ *Owner Portal — Remove Moderator (${count} Active)*\n\n` +
+    'Tap a moderator below to remove their admin permissions, or send their numeric Telegram ID:',
+  'owner.no_admins':
+    'ℹ️ No active moderators are currently registered (only the Bot Owner has admin access).',
+  'owner.admin_removed_success': ({ adminId, count }) =>
+    '✅ *Moderator Removed!*\n\n' +
+    `👤 *Removed ID:* \`${adminId}\`\n` +
+    `👥 *Remaining Active Moderators:* ${count}`,
+  'owner.all_admins_title': '🛡️ *Active Admin Group Moderators:*',
 
   // Date & Time Picker
   'dp.today_btn': ({ date }) => `Today (${date})`,

@@ -45,6 +45,8 @@ export const SUBMISSION_STATES = {
 export const OWNER_STATES = {
   ADD_OFFICER_INPUT: 'own:add_officer',
   RM_OFFICER_INPUT: 'own:rm_officer',
+  ADD_ADMIN_INPUT: 'own:add_admin',
+  RM_ADMIN_INPUT: 'own:rm_admin',
   CREATE_CLUB_NAME: 'own:club_name',
   CREATE_ORG_TYPE: 'own:org_type',
   CREATE_CLUB_GENRE: 'own:club_genre',

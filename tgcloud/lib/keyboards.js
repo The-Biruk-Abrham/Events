@@ -36,6 +36,10 @@ export function buildStartKeyboard({ isOwner = false, isOfficer = false, lang = 
       { text: t('btn.remove_club_admin', lang), callback_data: 'own:rm_adm' },
     ]);
     keyboard.push([
+      { text: t('btn.add_admin', lang), callback_data: 'own:add_mod' },
+      { text: t('btn.remove_admin', lang), callback_data: 'own:rm_mod' },
+    ]);
+    keyboard.push([
       { text: t('btn.register_club', lang), callback_data: 'own:cre_clb' },
     ]);
   }
@@ -377,6 +381,23 @@ export function buildOwnerOfficersListKeyboard(clubId, officers, lang = 'en') {
   for (const off of officers) {
     keyboard.push([
       { text: `🗑️ Remove ID: ${off}`, callback_data: `own:rmo:${clubId}:${off}` },
+    ]);
+  }
+  keyboard.push([
+    { text: t('common.cancel', lang), callback_data: 'own:x' },
+  ]);
+  return { inline_keyboard: keyboard };
+}
+
+/**
+ * Builds list of active moderators with one-tap removal buttons.
+ */
+export function buildOwnerAdminsListKeyboard(adminsList, lang = 'en') {
+  const keyboard = [];
+  for (const adm of adminsList) {
+    const label = adm.name ? `${adm.name} (${adm.telegramId})` : `ID: ${adm.telegramId}`;
+    keyboard.push([
+      { text: `🗑️ ${label}`, callback_data: `own:rma:${adm.telegramId}` },
     ]);
   }
   keyboard.push([
