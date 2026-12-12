@@ -307,6 +307,24 @@ export async function runSeed(actorId) {
         },
       }).run();
       logs.push(`+ Event: ${ev.title} (${ev.status})`);
+    } else if (existing.startDatetime < todayStart) {
+      await db.update(events).set({
+        programType: ev.programType || 'event',
+        startDatetime: ev.startDatetime,
+        endDatetime: ev.endDatetime ?? null,
+        deadlineDatetime: ev.deadlineDatetime ?? null,
+        isOnline: Boolean(ev.online),
+        linkUrl: ev.linkUrl || null,
+        linkKind: ev.linkKind || null,
+        rawContent: {
+          media_type: ev.mediaType,
+          file_ids: [],
+          caption: ev.caption,
+          is_forwarded: ev.isForwarded,
+          online: Boolean(ev.online),
+        },
+      }).where(eq(events.id, existing.id)).run();
+      logs.push(`~ Refreshed dates: ${ev.title}`);
     }
   }
 
