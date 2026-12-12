@@ -65,7 +65,8 @@ export default {
     '• `/officers` — View all verified organizer representatives\n' +
     '• `/add_admin` — Add an Admin Group moderator\n' +
     '• `/remove_admin` — Remove an Admin Group moderator\n' +
-    '• `/admins` — View all active moderators\n',
+    '• `/admins` — View all active moderators\n' +
+    '• `/seed` — Populate sample events, opportunities & deadlines for testing\n',
 
   // Buttons on Start Keyboard
   'btn.today': "☀️ Today's Events",
@@ -80,6 +81,7 @@ export default {
   'btn.register_club': '🏛️ Register New Organizer',
   'btn.add_admin': '🛡️ Add Moderator',
   'btn.remove_admin': '🗑️ Remove Moderator',
+  'btn.seed_data': '🌱 Seed Sample Data',
 
   // Browsing Events (HTML)
   'events.today_empty': ({ dateLabel }) =>

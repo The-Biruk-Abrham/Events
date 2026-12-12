@@ -41,6 +41,7 @@ export function buildStartKeyboard({ isOwner = false, isOfficer = false, lang = 
     ]);
     keyboard.push([
       { text: t('btn.register_club', lang), callback_data: 'own:cre_clb' },
+      { text: t('btn.seed_data', lang), callback_data: 'own:seed' },
     ]);
   }
 

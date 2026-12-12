@@ -2700,6 +2700,14 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       return;
     }
 
+    if (data === 'own:seed') {
+      await ack();
+      const logs = await runSeed(userId);
+      const logText = logs.length > 0 ? logs.join('\n') : 'All sample categories, organizers, and events already exist.';
+      await safeEditQueryMessage(query, `🌱 *Sample Data Seeded:*\n\n\`\`\`\n${logText}\n\`\`\``);
+      return;
+    }
+
     if (data === 'own:add_mod') {
       await ack();
       await setSession(userId, OWNER_STATES.ADD_ADMIN_INPUT, {});
