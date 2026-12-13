@@ -202,7 +202,7 @@ export function formatEventCard(event, {
     const dlText = formatPickerConfirmation(deadlineSec);
     const rem = formatDeadlineRemaining(deadlineSec, referenceSec, lang);
     lines.push(`⏰ Deadline: ${escapeHtml(dlText)} (${escapeHtml(rem)})`);
-  } else {
+  } else if (pType === 'event') {
     let timeLine = `🕑 ${timeStr}`;
     if (showDate && (startSec || startSec === 0)) {
       const c = getAddisComponents(startSec);
@@ -213,6 +213,10 @@ export function formatEventCard(event, {
       timeLine += `   ${statusTag}`;
     }
     lines.push(timeLine);
+  } else if (startSec || startSec === 0) {
+    const c = getAddisComponents(startSec);
+    const shortDate = `${DAYS_SHORT[c.dayOfWeek]} ${c.date} ${MONTHS_SHORT[c.month - 1]}`;
+    lines.push(pType === 'opportunity' ? `📅 Opens: ${shortDate}` : `📅 ${shortDate}`);
   }
 
   if (!useDeadlineLine && pType === 'event' && deadlineSec && deadlineSec > referenceSec) {
@@ -274,6 +278,11 @@ export function formatSingleEvent(event, {
     CARD_DIVIDER,
   ];
 
+  if (pType !== 'event') {
+    const typeText = pType === 'opportunity' ? t('events.type_opportunity', lang) : t('events.type_announcement', lang);
+    lines.push(`<i>${escapeHtml(typeText)}</i>`);
+  }
+
   if (rawClub) {
     const clubEsc = escapeHtml(rawClub);
     lines.push(
@@ -289,8 +298,13 @@ export function formatSingleEvent(event, {
       : `${emoji} <b>Category:</b> ${categoryEscaped}`
   );
 
-  lines.push(`📅 <b>Date:</b> ${escapeHtml(dateStr)}`);
-  lines.push(`🕑 <b>Time:</b> ${escapeHtml(timeStr)}${statusTag ? `   ${statusTag}` : ''}`);
+  if (pType === 'event') {
+    lines.push(`📅 <b>Date:</b> ${escapeHtml(dateStr)}`);
+    lines.push(`🕑 <b>Time:</b> ${escapeHtml(timeStr)}${statusTag ? `   ${statusTag}` : ''}`);
+  } else if (startSec || startSec === 0) {
+    const dtLabel = pType === 'opportunity' ? 'Opens' : 'Date';
+    lines.push(`📅 <b>${dtLabel}:</b> ${escapeHtml(dateStr)}`);
+  }
 
   if (deadlineSec) {
     const rem = formatDeadlineRemaining(deadlineSec, referenceSec, lang);
@@ -305,7 +319,7 @@ export function formatSingleEvent(event, {
   if (linkUrl) {
     const kindKey = ['join', 'register', 'apply', 'info'].includes(linkKind) ? linkKind : 'info';
     const kindLabel = t(`link.btn.${kindKey}`, lang);
-    lines.push(`🔗 <b>${escapeHtml(kindLabel)}:</b> <a href="${escapeHtml(linkUrl)}">${escapeHtml(linkUrl)}</a>`);
+    lines.push(`<b>${escapeHtml(kindLabel)}:</b> <a href="${escapeHtml(linkUrl)}">${escapeHtml(linkUrl)}</a>`);
   }
 
   const recPattern = event.recurrence_pattern || event.recurrencePattern;
@@ -771,12 +785,14 @@ export function formatChannelPost(event) {
     lines.push(`📍 *Location:* ${locationEsc} · 🌐 Online`);
   } else if (isOnline) {
     lines.push('📍 *Location:* 🌐 Online');
-  } else if (locationEsc || pType === 'event') {
-    lines.push(`📍 *Location:* ${locationEsc || 'Campus'}`);
+  } else if (locationEsc) {
+    lines.push(`📍 *Location:* ${locationEsc}`);
   }
 
   if (linkUrl) {
-    lines.push(`🔗 *Link (${safeEscape(linkKind)}):* ${linkUrl}`);
+    const kindKey = ['join', 'register', 'apply', 'info'].includes(linkKind) ? linkKind : 'info';
+    const kindLabel = t(`link.btn.${kindKey}`, 'en');
+    lines.push(`*${safeEscape(kindLabel)}:* ${linkUrl}`);
   }
 
   const recPattern = event.recurrence_pattern || event.recurrencePattern;

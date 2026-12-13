@@ -279,4 +279,39 @@ describe('Formatters and Localization', () => {
     assert.match(card, /Auditorium Hall/);
     assert.match(card, /Don't miss our live drone flight showcase!/);
   });
+
+  it('hides submission clock time on announcements, avoids double link emoji, and uses friendly channel link labels', () => {
+    const ann = {
+      id: 99,
+      title: 'Semester Registration Notice',
+      program_type: 'announcement',
+      start_datetime: parseEventDateTimeInput('05/09/2026 12:34'),
+      link_url: 'https://portal.aastu.edu.et/reg',
+      link_kind: 'register',
+      raw_content: { is_forwarded: false, caption: 'Register on the portal.' },
+    };
+
+    const card = formatEventCard(ann, { showDate: true, showStatus: false, showDeadline: true });
+    assert.match(card, /📅 Sat 5 Sep/);
+    assert.doesNotMatch(card, /12:34/);
+
+    const single = formatSingleEvent(ann);
+    assert.match(single, /📢 Announcement/);
+    assert.doesNotMatch(single, /🕑/);
+    assert.match(single, /<b>📝 Register:<\/b>/);
+    assert.doesNotMatch(single, /🔗 📝/);
+
+    const chPost = formatChannelPost(ann);
+    assert.match(chPost, /\*📝 Register:\* https:\/\/portal\.aastu\.edu\.et\/reg/);
+    assert.doesNotMatch(chPost, /Link \(register\)/);
+
+    const noLocEvent = {
+      title: 'Unlisted Venue Event',
+      program_type: 'event',
+      start_datetime: parseEventDateTimeInput('05/09/2026 14:00'),
+      raw_content: { is_forwarded: false, caption: '' },
+    };
+    const chNoLoc = formatChannelPost(noLocEvent);
+    assert.doesNotMatch(chNoLoc, /📍 \*Location:\* Campus/);
+  });
 });
