@@ -9,7 +9,6 @@ export const PUBLIC_COMMANDS = [
   { command: 'deadlines', description: 'View open deadlines & registrations' },
   { command: 'opportunities', description: 'Browse open opportunities & sign-ups' },
   { command: 'events', description: 'Browse events filtered by category' },
-  { command: 'whoami', description: 'Display your Telegram User ID & role' },
   { command: 'cancel', description: 'Cancel active action and return to main menu' },
   { command: 'help', description: 'Show bot commands and guide' },
 ];
@@ -21,6 +20,7 @@ export const SUBMIT_COMMAND = {
 
 export const ADMIN_ONLY_COMMANDS = [
   { command: 'pending', description: 'View pending submissions awaiting approval' },
+  { command: 'whoami', description: 'Display your Telegram User ID & role' },
   { command: 'chatid', description: 'Display the current Chat ID' },
 ];
 

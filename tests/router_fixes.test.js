@@ -411,6 +411,7 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
   it('6. Syncs role-based / commands for regular users (no /submit), reps, admins, and owner', async () => {
     const pubCmds = getCommandsForRole({}).map((c) => c.command);
     assert.equal(pubCmds.includes('submit'), false);
+    assert.equal(pubCmds.includes('whoami'), false);
     assert.equal(pubCmds.includes('pending'), false);
     assert.equal(pubCmds.includes('add_admin'), false);
 

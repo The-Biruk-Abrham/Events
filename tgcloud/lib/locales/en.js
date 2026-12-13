@@ -46,8 +46,6 @@ export default {
     '• `/deadlines` — View open deadlines (applications, registrations)\n' +
     '• `/opportunities` — Browse open opportunities & sign-ups\n' +
     '• `/events` — Browse campus events by category\n' +
-    '• `/whoami` — Check your Telegram ID, role, and permissions\n' +
-    '• `/chatid` — Check the current chat or group ID\n' +
     '• `/cancel` — Cancel any active action and return to main menu\n' +
     '• `/help` — Show this command reference guide\n\n' +
     (officerLines ? `${officerLines}\n` : '') +
