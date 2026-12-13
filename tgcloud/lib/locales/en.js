@@ -45,6 +45,7 @@ export default {
     '• `/online` — View upcoming online events\n' +
     '• `/deadlines` — View open deadlines (applications, registrations)\n' +
     '• `/opportunities` — Browse open opportunities & sign-ups\n' +
+    '• `/announcements` — View latest campus announcements\n' +
     '• `/events` — Browse campus events by category\n' +
     '• `/cancel` — Cancel any active action and return to main menu\n' +
     '• `/help` — Show this command reference guide\n\n' +
@@ -72,6 +73,7 @@ export default {
   'btn.online': '🌐 Online',
   'btn.deadlines': '⏰ Deadlines',
   'btn.opportunities': '🎓 Opportunities',
+  'btn.announcements': '📢 Announcements',
   'btn.categories': '🏷️ Browse by Category',
   'btn.submit': '📝 Submit Post',
   'btn.add_club_admin': '➕ Add Representative',
@@ -116,6 +118,12 @@ export default {
     `🎓 <b>${categoryName ? `${categoryName} · ` : ''}Opportunities &amp; Sign-ups · ${count}</b>\n\n`,
   'events.opportunities_empty': ({ categoryName }) =>
     `🎓 <b>${categoryName ? `${categoryName} ` : ''}Opportunities &amp; Sign-ups</b>\n\nNo open opportunities right now.\n💡 Check back soon or browse /events!`,
+  'events.announcements_header': ({ count }) =>
+    `📢 <b>Campus Announcements · ${count}</b>\n\n`,
+  'events.announcements_empty':
+    '📢 <b>Campus Announcements</b>\n\nNo active announcements right now.\n💡 Check /today or /week for upcoming campus events!',
+  'events.type_opportunity': '🎓 Opportunity',
+  'events.type_announcement': '📢 Announcement',
   'events.register_by': ({ date }) => `📝 Register by ${date}`,
   'events.deadline_remaining': ({ time }) => `⏳ ${time} left`,
   'events.all_categories': '🌐 All Categories',

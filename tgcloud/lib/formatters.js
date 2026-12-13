@@ -175,6 +175,7 @@ export function formatEventCard(event, {
   showDate = false,
   showStatus = true,
   showDeadline = false,
+  showTypeBadge = false,
   lang = 'en',
   linkOpts = undefined,
 } = {}) {
@@ -191,7 +192,13 @@ export function formatEventCard(event, {
 
   const lines = [`${emoji} <b>${title}</b>`];
 
-  if (showDeadline && deadlineSec) {
+  if (showTypeBadge && pType !== 'event') {
+    const typeText = pType === 'opportunity' ? t('events.type_opportunity', lang) : t('events.type_announcement', lang);
+    lines.push(`<i>${escapeHtml(typeText)}</i>`);
+  }
+
+  const useDeadlineLine = (showDeadline || (showTypeBadge && pType !== 'event')) && deadlineSec;
+  if (useDeadlineLine) {
     const dlText = formatPickerConfirmation(deadlineSec);
     const rem = formatDeadlineRemaining(deadlineSec, referenceSec, lang);
     lines.push(`⏰ Deadline: ${escapeHtml(dlText)} (${escapeHtml(rem)})`);
@@ -208,7 +215,7 @@ export function formatEventCard(event, {
     lines.push(timeLine);
   }
 
-  if (!showDeadline && pType === 'event' && deadlineSec && deadlineSec > referenceSec) {
+  if (!useDeadlineLine && pType === 'event' && deadlineSec && deadlineSec > referenceSec) {
     const dc = getAddisComponents(deadlineSec);
     const dlShort = `${DAYS_SHORT[dc.dayOfWeek]} ${dc.date} ${MONTHS_SHORT[dc.month - 1]}`;
     lines.push(t('events.register_by', lang, { date: escapeHtml(dlShort) }));
@@ -538,7 +545,7 @@ export function formatCategoryEvents(
 
   const header = t('events.category_header', lang, { categoryName: catEsc, emoji, count: totalCount });
   const cards = sorted.map((ev) =>
-    formatEventCard(ev, { referenceSec, showDate: true, showStatus: true, lang, linkOpts })
+    formatEventCard(ev, { referenceSec, showDate: true, showStatus: true, showTypeBadge: true, lang, linkOpts })
   );
 
   return paginateFormattedItems({
@@ -648,6 +655,39 @@ export function formatOpportunityEvents(
   const header = t('events.opportunities_header', lang, { categoryName: catEsc, count: totalCount });
   const cards = sorted.map((ev) =>
     formatEventCard(ev, { referenceSec, showDate: false, showStatus: false, showDeadline: true, lang, linkOpts })
+  );
+  return paginateFormattedItems({
+    header,
+    items: sorted,
+    itemStrings: cards,
+    separator: `\n${CARD_DIVIDER}\n`,
+    page,
+    pageSize,
+    lang,
+  });
+}
+
+/**
+ * Formats active campus announcements in HTML (newest first).
+ */
+export function formatAnnouncementEvents(
+  events,
+  page = 1,
+  pageSize = 5,
+  lang = 'en',
+  referenceSec = nowSec(),
+  linkOpts = undefined
+) {
+  const sorted = [...(events || [])].sort(
+    (a, b) => (b.start_datetime ?? b.startDatetime ?? 0) - (a.start_datetime ?? a.startDatetime ?? 0)
+  );
+  const totalCount = sorted.length;
+  if (totalCount === 0) {
+    return { text: t('events.announcements_empty', lang), totalPages: 0, totalCount: 0, pageEvents: [], startIdx: 0 };
+  }
+  const header = t('events.announcements_header', lang, { count: totalCount });
+  const cards = sorted.map((ev) =>
+    formatEventCard(ev, { referenceSec, showDate: true, showStatus: false, showDeadline: true, lang, linkOpts })
   );
   return paginateFormattedItems({
     header,

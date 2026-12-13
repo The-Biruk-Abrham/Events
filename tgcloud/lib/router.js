@@ -21,6 +21,7 @@ import {
   formatOnlineEvents,
   formatDeadlineEvents,
   formatOpportunityEvents,
+  formatAnnouncementEvents,
   formatCategoryEvents,
   formatAdminPendingCard,
   safeEscape,
@@ -712,6 +713,28 @@ export async function handleMessageUpdate(message, ctx) {
       parse_mode: 'HTML',
       link_preview_options: { is_disabled: true },
       reply_markup: kb,
+    });
+    return;
+  }
+
+  // 7e. Announcements Command
+  if (text === '/announcements') {
+    const annEvents = await getEvents({ status: 'approved', range: 'announcements' });
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatAnnouncementEvents(annEvents, 1, 5);
+    const kb = buildPaginationKeyboard({
+      currentPage: 1,
+      totalPages,
+      prefix: 'p:ann',
+      showMainMenu: true,
+      events: pageEvents,
+      startIdx,
+    });
+    await api.sendMessage({
+      chat_id: chatId,
+      text: formatted,
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: kb || undefined,
     });
     return;
   }
@@ -1703,6 +1726,39 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       totalPages,
       prefix: `p:opp:${catParam}`,
       backCallback: 'btn:opportunities',
+      showMainMenu: true,
+      events: pageEvents,
+      startIdx,
+    });
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
+    return;
+  }
+
+  if (data === 'btn:announcements') {
+    await ack();
+    const annEvents = await getEvents({ status: 'approved', range: 'announcements' });
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatAnnouncementEvents(annEvents, 1, 5);
+    const kb = buildPaginationKeyboard({
+      currentPage: 1,
+      totalPages,
+      prefix: 'p:ann',
+      showMainMenu: true,
+      events: pageEvents,
+      startIdx,
+    });
+    await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
+    return;
+  }
+
+  if (data.startsWith('p:ann:')) {
+    await ack();
+    const targetPage = parseInt(data.split(':')[2], 10) || 1;
+    const annEvents = await getEvents({ status: 'approved', range: 'announcements' });
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatAnnouncementEvents(annEvents, targetPage, 5);
+    const kb = buildPaginationKeyboard({
+      currentPage: targetPage,
+      totalPages,
+      prefix: 'p:ann',
       showMainMenu: true,
       events: pageEvents,
       startIdx,

@@ -190,7 +190,7 @@ registerHooks({
 });
 
 const { handleMessageUpdate, handleCallbackQueryUpdate } = await import('../tgcloud/lib/router.js');
-const { createEvent, finalizeBroadcastRetry } = await import('../tgcloud/lib/services/events.js');
+const { createEvent, getEvents, finalizeBroadcastRetry } = await import('../tgcloud/lib/services/events.js');
 const { addAdmin, removeAdmin, getActiveAdmins } = await import('../tgcloud/lib/services/admins.js');
 const { getCommandsForRole } = await import('../tgcloud/lib/commands.js');
 const { OWNER_ID } = await import('../tgcloud/lib/config.js');
@@ -451,5 +451,55 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     const ownerSet = state.apiCalls.find((c) => c.method === 'setMyCommands' && c.params.scope?.chat_id === OWNER_ID);
     assert.ok(ownerSet);
     assert.equal(ownerSet.params.commands.some((c) => c.command === 'add_admin'), true);
+    assert.equal(pubCmds.includes('announcements'), true);
+  });
+
+  it('7. Hides past/expired items in Browse by Category and serves dedicated Announcements tab', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    state.tables.events.push(
+      {
+        id: 10,
+        title: 'Past Event',
+        programType: 'event',
+        categoryId: 1,
+        startDatetime: now - 3 * 86400,
+        endDatetime: now - 3 * 86400 + 3600,
+        status: 'approved',
+      },
+      {
+        id: 11,
+        title: 'Expired Opportunity',
+        programType: 'opportunity',
+        categoryId: 1,
+        startDatetime: now - 5 * 86400,
+        deadlineDatetime: now - 60,
+        status: 'approved',
+      },
+      {
+        id: 12,
+        title: 'Upcoming Event',
+        programType: 'event',
+        categoryId: 1,
+        startDatetime: now + 86400,
+        status: 'approved',
+      },
+      {
+        id: 13,
+        title: 'Campus Notice',
+        programType: 'announcement',
+        categoryId: 1,
+        startDatetime: now - 3600,
+        status: 'approved',
+      }
+    );
+
+    const catItems = await getEvents({ status: 'approved', categoryId: 1, referenceSec: now });
+    assert.deepEqual(catItems.map((e) => e.title), ['Upcoming Event', 'Campus Notice']);
+
+    state.apiCalls = [];
+    await handleCallbackQueryUpdate(makeQuery(9999, 'btn:announcements'), {});
+    const editCall = state.apiCalls.find((c) => c.method === 'editMessageText');
+    assert.match(editCall.params.text, /Campus Announcements · 1/);
+    assert.match(editCall.params.text, /Campus Notice/);
   });
 });

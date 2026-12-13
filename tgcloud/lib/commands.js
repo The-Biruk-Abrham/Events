@@ -8,6 +8,7 @@ export const PUBLIC_COMMANDS = [
   { command: 'online', description: 'View upcoming online events' },
   { command: 'deadlines', description: 'View open deadlines & registrations' },
   { command: 'opportunities', description: 'Browse open opportunities & sign-ups' },
+  { command: 'announcements', description: 'View latest campus announcements' },
   { command: 'events', description: 'Browse events filtered by category' },
   { command: 'cancel', description: 'Cancel active action and return to main menu' },
   { command: 'help', description: 'Show bot commands and guide' },

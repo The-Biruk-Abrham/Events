@@ -15,6 +15,8 @@ import {
   formatDeadlineEvents,
   formatTodayEvents,
   formatWeekEvents,
+  formatCategoryEvents,
+  formatAnnouncementEvents,
 } from '../tgcloud/lib/formatters.js';
 import {
   buildChannelLinkReplyMarkup,
@@ -222,5 +224,23 @@ describe('Program Types, Online Events, Deadlines & Channel Link Buttons', () =>
     const dlRes = formatDeadlineEvents([evToday, opp], 1, 5, 'en', refSec);
     assert.match(dlRes.text, /Open Deadlines · 2 items/);
     assert.match(dlRes.text, /left/);
+
+    // Category view shows type badge & deadline for opportunities
+    const catRes = formatCategoryEvents('Academic', [evToday, opp], 1, 5, 'en', refSec);
+    assert.match(catRes.text, /🎓 Opportunity/);
+    assert.match(catRes.text, /⏰ Deadline:/);
+
+    // Announcements formatter renders active announcements and empty state
+    const annEmpty = formatAnnouncementEvents([], 1, 5, 'en', refSec);
+    assert.match(annEmpty.text, /No active announcements right now/);
+    const annItem = {
+      id: 3,
+      title: 'Library Extended Hours',
+      programType: 'announcement',
+      start_datetime: start + 9 * 3600,
+    };
+    const annRes = formatAnnouncementEvents([annItem], 1, 5, 'en', refSec);
+    assert.match(annRes.text, /Campus Announcements · 1/);
+    assert.match(annRes.text, /Library Extended Hours/);
   });
 });

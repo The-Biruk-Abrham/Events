@@ -102,6 +102,14 @@ export async function getEvents({
           (ev.deadlineDatetime === null || ev.deadlineDatetime === undefined || ev.deadlineDatetime > referenceSec)
       )
       .sort((a, b) => (a.deadlineDatetime ?? a.startDatetime) - (b.deadlineDatetime ?? b.startDatetime));
+  } else if (range === 'announcements') {
+    filtered = filtered
+      .filter(
+        (ev) =>
+          (ev.programType || 'event') === 'announcement' &&
+          (ev.deadlineDatetime === null || ev.deadlineDatetime === undefined || ev.deadlineDatetime > referenceSec)
+      )
+      .sort((a, b) => b.startDatetime - a.startDatetime);
   }
 
   if (categoryId) {
@@ -111,6 +119,21 @@ export async function getEvents({
     filtered = filtered.filter((ev) => {
       const cName = (ev.categoryId ? catMap.get(ev.categoryId) : ev.customCategory) || '';
       return cName.toLowerCase().trim() === target;
+    });
+  }
+
+  // For category browsing (/events without an explicit range), hide past events and expired items
+  if (!range && (categoryId || categoryName)) {
+    const { start: todayStart } = getTodayRange(referenceSec);
+    filtered = filtered.filter((ev) => {
+      const pType = ev.programType || 'event';
+      if (pType === 'event') {
+        return ev.startDatetime >= todayStart || (ev.endDatetime !== null && ev.endDatetime !== undefined && ev.endDatetime >= referenceSec);
+      }
+      if (ev.deadlineDatetime !== null && ev.deadlineDatetime !== undefined) {
+        return ev.deadlineDatetime > referenceSec;
+      }
+      return true;
     });
   }
 

@@ -20,6 +20,9 @@ export function buildStartKeyboard({ isOwner = false, isOfficer = false, lang = 
     ],
     [
       { text: t('btn.opportunities', lang), callback_data: 'btn:opportunities' },
+      { text: t('btn.announcements', lang), callback_data: 'btn:announcements' },
+    ],
+    [
       { text: t('btn.categories', lang), callback_data: 'btn:categories' },
     ],
   ];
