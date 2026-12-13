@@ -17,7 +17,7 @@ import { buildChannelPostUrl } from './links.js';
 import { formatPickerConfirmation } from './datepicker.js';
 
 export const TELEGRAM_MAX_MESSAGE_LENGTH = 4096;
-const CARD_DIVIDER = '────────────────────';
+const CARD_DIVIDER = '┈┈┈┈┈┈┈┈┈┈┈┈┈┈';
 
 export const CATEGORY_EMOJIS = {
   academic: '🎓',
@@ -176,6 +176,7 @@ export function formatEventCard(event, {
   showStatus = true,
   showDeadline = false,
   showTypeBadge = false,
+  index = null,
   lang = 'en',
   linkOpts = undefined,
 } = {}) {
@@ -190,7 +191,8 @@ export function formatEventCard(event, {
   const rawClub = (event.club_name || event.clubName || event.custom_club || event.customClub || '').trim();
   const statusTag = (showStatus && pType === 'event') ? getEventStatusTag(event, referenceSec, lang) : '';
 
-  const lines = [`${emoji} <b>${title}</b>`];
+  const numPrefix = Number.isInteger(index) && index > 0 ? `<b>#${index}</b> · ` : '';
+  const lines = [`${numPrefix}${emoji} <b>${title}</b>`];
 
   if (showTypeBadge && pType !== 'event') {
     const typeText = pType === 'opportunity' ? t('events.type_opportunity', lang) : t('events.type_announcement', lang);
@@ -236,7 +238,7 @@ export function formatEventCard(event, {
 
   const snippet = buildEventSnippet(event, 110);
   if (snippet) {
-    lines.push(`<i>${escapeHtml(snippet)}</i>`);
+    lines.push(`<blockquote>${escapeHtml(snippet)}</blockquote>`);
   }
 
   const postUrl = buildChannelPostUrl(event, linkOpts);
@@ -424,15 +426,15 @@ export function formatTodayEvents(
   }
 
   const header = t('events.today_header', lang, { dateLabel, count: totalCount });
-  const cards = sorted.map((ev) =>
-    formatEventCard(ev, { referenceSec, showDate: false, showStatus: true, lang, linkOpts })
+  const cards = sorted.map((ev, idx) =>
+    formatEventCard(ev, { referenceSec, showDate: false, showStatus: true, index: idx + 1, lang, linkOpts })
   );
 
   return paginateFormattedItems({
     header,
     items: sorted,
     itemStrings: cards,
-    separator: `\n${CARD_DIVIDER}\n`,
+    separator: `\n\n${CARD_DIVIDER}\n\n`,
     page,
     pageSize,
     lang,
@@ -497,30 +499,31 @@ export function formatWeekEvents(
   // so pagination never splits a day's events awkwardly without a heading.
   const itemStrings = [];
   let lastDayKey = null;
-  for (const ev of sorted) {
+  sorted.forEach((ev, idx) => {
     const startSec = ev.start_datetime ?? ev.startDatetime ?? 0;
     const dayKey = getDayKey(startSec);
     const card = formatEventCard(ev, {
       referenceSec,
       showDate: false,
       showStatus: true,
+      index: idx + 1,
       lang,
       linkOpts,
     });
     if (dayKey !== lastDayKey) {
-      const heading = `<b>${escapeHtml(getDayHeading(startSec))}</b>`;
-      itemStrings.push(`${heading}\n${card}`);
+      const heading = `📆 <b>${escapeHtml(getDayHeading(startSec))}</b>`;
+      itemStrings.push(`${heading}\n\n${card}`);
       lastDayKey = dayKey;
     } else {
       itemStrings.push(card);
     }
-  }
+  });
 
   return paginateFormattedItems({
     header,
     items: sorted,
     itemStrings,
-    separator: `\n${CARD_DIVIDER}\n`,
+    separator: `\n\n${CARD_DIVIDER}\n\n`,
     page,
     pageSize,
     lang,
@@ -558,15 +561,15 @@ export function formatCategoryEvents(
   }
 
   const header = t('events.category_header', lang, { categoryName: catEsc, emoji, count: totalCount });
-  const cards = sorted.map((ev) =>
-    formatEventCard(ev, { referenceSec, showDate: true, showStatus: true, showTypeBadge: true, lang, linkOpts })
+  const cards = sorted.map((ev, idx) =>
+    formatEventCard(ev, { referenceSec, showDate: true, showStatus: true, showTypeBadge: true, index: idx + 1, lang, linkOpts })
   );
 
   return paginateFormattedItems({
     header,
     items: sorted,
     itemStrings: cards,
-    separator: `\n${CARD_DIVIDER}\n`,
+    separator: `\n\n${CARD_DIVIDER}\n\n`,
     page,
     pageSize,
     lang,
@@ -592,14 +595,14 @@ export function formatOnlineEvents(
     return { text: t('events.online_empty', lang), totalPages: 0, totalCount: 0, pageEvents: [], startIdx: 0 };
   }
   const header = t('events.online_header', lang, { count: totalCount });
-  const cards = sorted.map((ev) =>
-    formatEventCard(ev, { referenceSec, showDate: true, showStatus: true, lang, linkOpts })
+  const cards = sorted.map((ev, idx) =>
+    formatEventCard(ev, { referenceSec, showDate: true, showStatus: true, index: idx + 1, lang, linkOpts })
   );
   return paginateFormattedItems({
     header,
     items: sorted,
     itemStrings: cards,
-    separator: `\n${CARD_DIVIDER}\n`,
+    separator: `\n\n${CARD_DIVIDER}\n\n`,
     page,
     pageSize,
     lang,
@@ -625,14 +628,14 @@ export function formatDeadlineEvents(
     return { text: t('events.deadlines_empty', lang), totalPages: 0, totalCount: 0, pageEvents: [], startIdx: 0 };
   }
   const header = t('events.deadlines_header', lang, { count: totalCount });
-  const cards = sorted.map((ev) =>
-    formatEventCard(ev, { referenceSec, showDate: false, showStatus: false, showDeadline: true, lang, linkOpts })
+  const cards = sorted.map((ev, idx) =>
+    formatEventCard(ev, { referenceSec, showDate: false, showStatus: false, showDeadline: true, index: idx + 1, lang, linkOpts })
   );
   return paginateFormattedItems({
     header,
     items: sorted,
     itemStrings: cards,
-    separator: `\n${CARD_DIVIDER}\n`,
+    separator: `\n\n${CARD_DIVIDER}\n\n`,
     page,
     pageSize,
     lang,
@@ -667,14 +670,14 @@ export function formatOpportunityEvents(
     };
   }
   const header = t('events.opportunities_header', lang, { categoryName: catEsc, count: totalCount });
-  const cards = sorted.map((ev) =>
-    formatEventCard(ev, { referenceSec, showDate: false, showStatus: false, showDeadline: true, lang, linkOpts })
+  const cards = sorted.map((ev, idx) =>
+    formatEventCard(ev, { referenceSec, showDate: false, showStatus: false, showDeadline: true, index: idx + 1, lang, linkOpts })
   );
   return paginateFormattedItems({
     header,
     items: sorted,
     itemStrings: cards,
-    separator: `\n${CARD_DIVIDER}\n`,
+    separator: `\n\n${CARD_DIVIDER}\n\n`,
     page,
     pageSize,
     lang,
@@ -700,14 +703,14 @@ export function formatAnnouncementEvents(
     return { text: t('events.announcements_empty', lang), totalPages: 0, totalCount: 0, pageEvents: [], startIdx: 0 };
   }
   const header = t('events.announcements_header', lang, { count: totalCount });
-  const cards = sorted.map((ev) =>
-    formatEventCard(ev, { referenceSec, showDate: true, showStatus: false, showDeadline: true, lang, linkOpts })
+  const cards = sorted.map((ev, idx) =>
+    formatEventCard(ev, { referenceSec, showDate: true, showStatus: false, showDeadline: true, index: idx + 1, lang, linkOpts })
   );
   return paginateFormattedItems({
     header,
     items: sorted,
     itemStrings: cards,
-    separator: `\n${CARD_DIVIDER}\n`,
+    separator: `\n\n${CARD_DIVIDER}\n\n`,
     page,
     pageSize,
     lang,
