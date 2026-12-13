@@ -475,11 +475,6 @@ export function processLinkInput(draft, urlText) {
     return { error: 'invalid_url' };
   }
   const updated = { ...draft, link_url: url };
-  if (draft.editing_from_preview && draft.link_kind) {
-    delete updated.editing_from_preview;
-    delete updated.editing_field;
-    return { nextState: SUBMISSION_STATES.CONFIRM, draft: updated };
-  }
   if (draft.is_reg_link) {
     delete updated.is_reg_link;
     updated.link_kind = 'register';
@@ -500,7 +495,8 @@ export function applyLinkKind(draft, kind) {
   }
   const pType = updated.program_type || 'event';
   if (pType === 'event') {
-    return { nextState: SUBMISSION_STATES.NEEDS_REG, draft: updated };
+    // Event already has a link (Online / Both): keep the link and ask only for optional registration deadline
+    return { nextState: SUBMISSION_STATES.REG_DEADLINE_PROMPT, draft: updated };
   }
   return { nextState: SUBMISSION_STATES.CONFIRM, draft: updated };
 }

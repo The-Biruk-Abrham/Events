@@ -502,4 +502,49 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     assert.match(editCall.params.text, /Campus Announcements · 1/);
     assert.match(editCall.params.text, /Campus Notice/);
   });
+
+  it('8. Supports skipping CONTENT (sub:skipc) and editing/removing links from preview (sub:e:lnk -> sub:el:*)', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    state.tables.sessions.push({
+      userId: 5001,
+      state: SUBMISSION_STATES.CONTENT,
+      data: { program_type: 'event' },
+      updatedAt: now,
+    });
+
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:skipc'), {});
+    const sessAfterSkip = state.tables.sessions.find((s) => s.userId === 5001);
+    assert.equal(sessAfterSkip.state, SUBMISSION_STATES.TITLE);
+    assert.equal(sessAfterSkip.data.raw_content.media_type, 'text');
+    assert.equal(sessAfterSkip.data.raw_content.caption, '');
+
+    // Edit link from preview -> change kind
+    sessAfterSkip.state = SUBMISSION_STATES.CONFIRM;
+    sessAfterSkip.data = {
+      program_type: 'event',
+      title: 'Test Event',
+      is_online: false,
+      link_url: 'https://forms.gle/test',
+      link_kind: 'register',
+      start_datetime: now + 3600,
+    };
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:e:lnk'), {});
+    assert.equal(state.tables.sessions.find((s) => s.userId === 5001).state, SUBMISSION_STATES.EDIT_FIELD);
+
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:el:kind'), {});
+    assert.equal(state.tables.sessions.find((s) => s.userId === 5001).state, SUBMISSION_STATES.LINK_KIND);
+
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:lk:info'), {});
+    const afterKind = state.tables.sessions.find((s) => s.userId === 5001);
+    assert.equal(afterKind.state, SUBMISSION_STATES.CONFIRM);
+    assert.equal(afterKind.data.link_kind, 'info');
+
+    // Remove optional link
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:e:lnk'), {});
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:el:rm'), {});
+    const afterRm = state.tables.sessions.find((s) => s.userId === 5001);
+    assert.equal(afterRm.state, SUBMISSION_STATES.CONFIRM);
+    assert.equal(afterRm.data.link_url, null);
+    assert.equal(afterRm.data.link_kind, null);
+  });
 });

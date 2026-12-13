@@ -1915,9 +1915,35 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       const updatedDraft = { ...draft, program_type: validType };
       await setSession(userId, SUBMISSION_STATES.CONTENT, updatedDraft);
       const cancelKb = {
-        inline_keyboard: [[{ text: t('common.cancel', 'en'), callback_data: 'sub:x' }]],
+        inline_keyboard: [
+          [{ text: t('submit.skip_content_btn', 'en'), callback_data: 'sub:skipc' }],
+          [{ text: t('common.cancel', 'en'), callback_data: 'sub:x' }],
+        ],
       };
       await safeEditQueryMessage(query, t('submit.intro', 'en'), cancelKb);
+      return;
+    }
+
+    if (data === 'sub:skipc') {
+      if (!session || session.state !== SUBMISSION_STATES.CONTENT) {
+        return await failStaleSub();
+      }
+      await ack();
+      const updatedDraft = {
+        ...draft,
+        raw_content: {
+          media_type: 'text',
+          file_ids: [],
+          caption: '',
+          is_forwarded: false,
+          submitter_telegram_id: userId ? Number(userId) : null,
+          submitter_username: user?.username ? String(user.username) : null,
+          forward_info: {},
+        },
+        media_group_id: null,
+      };
+      await setSession(userId, SUBMISSION_STATES.TITLE, updatedDraft);
+      await safeEditQueryMessage(query, t('submit.step_title_no_media', 'en'));
       return;
     }
 
@@ -2159,6 +2185,12 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       await setSession(userId, res.nextState, res.draft);
       if (res.nextState === SUBMISSION_STATES.CONFIRM) {
         await showSubmissionPreview(res.draft, { editQuery: query });
+      } else if (res.nextState === SUBMISSION_STATES.REG_DEADLINE_PROMPT) {
+        await safeEditQueryMessage(
+          query,
+          t('reg.deadline_prompt', 'en'),
+          buildYesSkipKeyboard(t('reg.deadline_pick', 'en'), 'sub:rd:yes', t('reg.deadline_skip', 'en'), 'sub:rd:skip')
+        );
       } else if (res.nextState === SUBMISSION_STATES.NEEDS_REG) {
         await safeEditQueryMessage(
           query,
@@ -2289,11 +2321,49 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         await safeEditQueryMessage(query, t('where.prompt', 'en'), buildWhereKeyboard());
       } else if (field === 'lnk') {
         await setSession(userId, SUBMISSION_STATES.EDIT_FIELD, updatedDraft);
-        await safeEditQueryMessage(query, t('link.prompt', 'en'));
+        const pType = updatedDraft.program_type || 'event';
+        const isOptionalLink = pType === 'announcement' || (pType === 'event' && !updatedDraft.is_online);
+        const rows = [];
+        if (updatedDraft.link_url) {
+          rows.push([{ text: t('link.change_kind_btn', 'en'), callback_data: 'sub:el:kind' }]);
+        }
+        if (isOptionalLink && updatedDraft.link_url) {
+          rows.push([{ text: t('link.remove_btn', 'en'), callback_data: 'sub:el:rm' }]);
+        }
+        rows.push([{ text: t('link.back_preview_btn', 'en'), callback_data: 'sub:el:back' }]);
+        await safeEditQueryMessage(query, t('link.edit_prompt', 'en'), { inline_keyboard: rows });
       } else if (field === 'loc') {
         await setSession(userId, SUBMISSION_STATES.EDIT_FIELD, updatedDraft);
         await safeEditQueryMessage(query, t('submit.step_location_prompt', 'en'));
       }
+      return;
+    }
+
+    if (data.startsWith('sub:el:')) {
+      if (!session || session.state !== SUBMISSION_STATES.EDIT_FIELD || draft.editing_field !== 'lnk') {
+        return await failStaleSub();
+      }
+      await ack();
+      const act = data.split(':')[2];
+      if (act === 'kind' && draft.link_url) {
+        await setSession(userId, SUBMISSION_STATES.LINK_KIND, draft);
+        await safeEditQueryMessage(query, t('link.kind_prompt', 'en'), buildLinkKindKeyboard());
+        return;
+      }
+      if (act === 'rm') {
+        const cleaned = { ...draft, link_url: null, link_kind: null };
+        delete cleaned.editing_from_preview;
+        delete cleaned.editing_field;
+        await setSession(userId, SUBMISSION_STATES.CONFIRM, cleaned);
+        await showSubmissionPreview(cleaned, { editQuery: query });
+        return;
+      }
+      // back
+      const restored = { ...draft };
+      delete restored.editing_from_preview;
+      delete restored.editing_field;
+      await setSession(userId, SUBMISSION_STATES.CONFIRM, restored);
+      await showSubmissionPreview(restored, { editQuery: query });
       return;
     }
   }

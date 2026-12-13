@@ -115,7 +115,7 @@ describe('Program Types, Online Events, Deadlines & Channel Link Buttons', () =>
     const linkRes = processLinkInput(onl.draft, 'https://meet.google.com/abc-defg-hij');
     assert.equal(linkRes.nextState, SUBMISSION_STATES.LINK_KIND);
     const kindRes = applyLinkKind(linkRes.draft, 'join');
-    assert.equal(kindRes.nextState, SUBMISSION_STATES.NEEDS_REG);
+    assert.equal(kindRes.nextState, SUBMISSION_STATES.REG_DEADLINE_PROMPT);
   });
 
   it('formats manual channel posts for event, opportunity, and announcement while leaving forwarded untouched', () => {

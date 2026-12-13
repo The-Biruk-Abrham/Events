@@ -161,6 +161,10 @@ export default {
     '✅ *Media & Announcement Captured!*\n\n' +
     '📝 *Step 1 of 5: Event Title*\n' +
     'Please enter a short Title for this event (e.g. _Robotics Workshop 2026_):',
+  'submit.step_title_no_media':
+    '📝 *Step 1 of 5: Title*\n' +
+    'Please enter a short Title for this post (e.g. _Robotics Workshop 2026_):',
+  'submit.skip_content_btn': '⏭️ Skip (enter details manually)',
   'submit.step_title_edit':
     '✏️ *Edit Title*\nPlease enter the updated event title:',
   'submit.title_required': 'Please enter a valid title:',
@@ -227,6 +231,11 @@ export default {
   'where.both': '🏫🌐 Both (Hybrid)',
   'link.prompt':
     '🔗 *Enter the Link URL*\n\nSend a valid `http://` or `https://` link:',
+  'link.edit_prompt':
+    '🔗 *Edit Link*\n\nSend a new `http://` or `https://` URL, or choose an option below:',
+  'link.change_kind_btn': '🏷️ Change link label',
+  'link.remove_btn': '🗑️ Remove link',
+  'link.back_preview_btn': '🔙 Back to Preview',
   'link.invalid':
     '❌ *Invalid link.* Please enter a valid URL starting with `http://` or `https://` and a host (e.g. `https://forms.gle/example`):',
   'link.kind_prompt':
