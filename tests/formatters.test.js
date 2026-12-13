@@ -14,7 +14,7 @@ import {
   formatChannelPost,
   formatAdminPendingCard,
 } from '../tgcloud/lib/formatters.js';
-import { buildChannelPostUrl } from '../tgcloud/lib/links.js';
+import { buildChannelPostUrl, resolveChannelLinkOpts, resetChannelUsernameCache } from '../tgcloud/lib/links.js';
 import { parseEventDateTimeInput } from '../tgcloud/lib/time.js';
 
 describe('Formatters and Localization', () => {
@@ -90,6 +90,20 @@ describe('Formatters and Localization', () => {
       buildChannelPostUrl({ id: 1, channelMessageId: null }, { channelUsername: 'aastu_events', channelId: -1004211514766 }),
       null
     );
+  });
+
+  it('auto-resolves public channel username via api.getChat when CHANNEL_USERNAME is empty', async () => {
+    resetChannelUsernameCache();
+    let calls = 0;
+    const mockApi = {
+      getChat: async () => { calls++; return { id: -1004211514766, username: 'aastu_events_public' }; },
+    };
+    const opts1 = await resolveChannelLinkOpts(mockApi, { channelUsername: '', channelId: -1004211514766 });
+    const opts2 = await resolveChannelLinkOpts(mockApi, { channelUsername: '', channelId: -1004211514766 });
+    assert.equal(calls, 1, 'Should cache channel username per isolate');
+    assert.equal(buildChannelPostUrl({ channelMessageId: 77 }, opts1), 'https://t.me/aastu_events_public/77');
+    assert.equal(buildChannelPostUrl({ channelMessageId: 77 }, opts2), 'https://t.me/aastu_events_public/77');
+    resetChannelUsernameCache();
   });
 
   it('computes status tag boundaries (before start, live, ended, no end time)', () => {

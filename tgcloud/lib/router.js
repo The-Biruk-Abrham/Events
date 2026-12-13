@@ -108,7 +108,7 @@ import {
   broadcastEventToChannel,
   updateChannelMessageInPlace,
 } from './broadcast.js';
-import { buildChannelPostUrl } from './links.js';
+import { buildChannelPostUrl, resolveChannelLinkOpts } from './links.js';
 import { runSeed } from './seed.js';
 import {
   nowSec,
@@ -616,7 +616,8 @@ export async function handleMessageUpdate(message, ctx) {
   // 6. Today Command
   if (text === '/today') {
     const todayEvents = await getEvents({ status: 'approved', range: 'today' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, 1, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, 1, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -638,7 +639,8 @@ export async function handleMessageUpdate(message, ctx) {
   // 7. Week Command
   if (text === '/week') {
     const weekEvents = await getEvents({ status: 'approved', range: 'week' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, 1, 8);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, 1, 8, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -660,7 +662,8 @@ export async function handleMessageUpdate(message, ctx) {
   // 7b. Online Events Command
   if (text === '/online') {
     const onlineEvents = await getEvents({ status: 'approved', range: 'online' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatOnlineEvents(onlineEvents, 1, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatOnlineEvents(onlineEvents, 1, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -682,7 +685,8 @@ export async function handleMessageUpdate(message, ctx) {
   // 7c. Deadlines Command
   if (text === '/deadlines') {
     const deadlineEvents = await getEvents({ status: 'approved', range: 'deadlines' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatDeadlineEvents(deadlineEvents, 1, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatDeadlineEvents(deadlineEvents, 1, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -706,7 +710,8 @@ export async function handleMessageUpdate(message, ctx) {
     const categoriesList = await getCategories();
     const kb = buildOpportunityCategoryKeyboard(categoriesList);
     const oppEvents = await getEvents({ status: 'approved', range: 'opportunities' });
-    const { text: formatted } = formatOpportunityEvents('', oppEvents, 1, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted } = formatOpportunityEvents('', oppEvents, 1, 5, 'en', nowSec(), linkOpts);
     await api.sendMessage({
       chat_id: chatId,
       text: formatted,
@@ -720,7 +725,8 @@ export async function handleMessageUpdate(message, ctx) {
   // 7e. Announcements Command
   if (text === '/announcements') {
     const annEvents = await getEvents({ status: 'approved', range: 'announcements' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatAnnouncementEvents(annEvents, 1, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatAnnouncementEvents(annEvents, 1, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -745,7 +751,8 @@ export async function handleMessageUpdate(message, ctx) {
     if (parts.length > 1) {
       const catQuery = parts.slice(1).join(' ');
       const catEvents = await getEvents({ status: 'approved', categoryName: catQuery });
-      const { text: formatted, totalPages, pageEvents, startIdx } = formatCategoryEvents(catQuery, catEvents, 1, 5);
+      const linkOpts = await resolveChannelLinkOpts(api);
+      const { text: formatted, totalPages, pageEvents, startIdx } = formatCategoryEvents(catQuery, catEvents, 1, 5, 'en', nowSec(), linkOpts);
       const kb = buildPaginationKeyboard({
         currentPage: 1,
         totalPages,
@@ -1550,7 +1557,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
   if (data === 'btn:today') {
     await ack();
     const todayEvents = await getEvents({ status: 'approved', range: 'today' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, 1, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, 1, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -1567,7 +1575,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     await ack();
     const targetPage = parseInt(data.split(':')[2], 10) || 1;
     const todayEvents = await getEvents({ status: 'approved', range: 'today' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, targetPage, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, targetPage, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: targetPage,
       totalPages,
@@ -1583,7 +1592,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
   if (data === 'btn:week') {
     await ack();
     const weekEvents = await getEvents({ status: 'approved', range: 'week' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, 1, 8);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, 1, 8, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -1600,7 +1610,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     await ack();
     const targetPage = parseInt(data.split(':')[2], 10) || 1;
     const weekEvents = await getEvents({ status: 'approved', range: 'week' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, targetPage, 8);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, targetPage, 8, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: targetPage,
       totalPages,
@@ -1616,7 +1627,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
   if (data === 'btn:online') {
     await ack();
     const onlineEvents = await getEvents({ status: 'approved', range: 'online' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatOnlineEvents(onlineEvents, 1, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatOnlineEvents(onlineEvents, 1, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -1633,7 +1645,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     await ack();
     const targetPage = parseInt(data.split(':')[2], 10) || 1;
     const onlineEvents = await getEvents({ status: 'approved', range: 'online' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatOnlineEvents(onlineEvents, targetPage, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatOnlineEvents(onlineEvents, targetPage, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: targetPage,
       totalPages,
@@ -1649,7 +1662,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
   if (data === 'btn:deadlines') {
     await ack();
     const deadlineEvents = await getEvents({ status: 'approved', range: 'deadlines' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatDeadlineEvents(deadlineEvents, 1, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatDeadlineEvents(deadlineEvents, 1, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -1666,7 +1680,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     await ack();
     const targetPage = parseInt(data.split(':')[2], 10) || 1;
     const deadlineEvents = await getEvents({ status: 'approved', range: 'deadlines' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatDeadlineEvents(deadlineEvents, targetPage, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatDeadlineEvents(deadlineEvents, targetPage, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: targetPage,
       totalPages,
@@ -1684,7 +1699,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const categoriesList = await getCategories();
     const kb = buildOpportunityCategoryKeyboard(categoriesList);
     const oppEvents = await getEvents({ status: 'approved', range: 'opportunities' });
-    const { text: formatted } = formatOpportunityEvents('', oppEvents, 1, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted } = formatOpportunityEvents('', oppEvents, 1, 5, 'en', nowSec(), linkOpts);
     await safeEditQueryMessage(query, formatted, kb, 'HTML', { disableLinkPreview: true });
     return;
   }
@@ -1697,7 +1713,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const cat = catId ? await getCategoryById(catId) : null;
     const catName = cat?.name || '';
     const oppEvents = await getEvents({ status: 'approved', range: 'opportunities', categoryId: catId });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatOpportunityEvents(catName, oppEvents, 1, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatOpportunityEvents(catName, oppEvents, 1, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -1720,7 +1737,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const cat = catId ? await getCategoryById(catId) : null;
     const catName = cat?.name || '';
     const oppEvents = await getEvents({ status: 'approved', range: 'opportunities', categoryId: catId });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatOpportunityEvents(catName, oppEvents, targetPage, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatOpportunityEvents(catName, oppEvents, targetPage, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: targetPage,
       totalPages,
@@ -1737,7 +1755,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
   if (data === 'btn:announcements') {
     await ack();
     const annEvents = await getEvents({ status: 'approved', range: 'announcements' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatAnnouncementEvents(annEvents, 1, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatAnnouncementEvents(annEvents, 1, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -1754,7 +1773,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     await ack();
     const targetPage = parseInt(data.split(':')[2], 10) || 1;
     const annEvents = await getEvents({ status: 'approved', range: 'announcements' });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatAnnouncementEvents(annEvents, targetPage, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatAnnouncementEvents(annEvents, targetPage, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: targetPage,
       totalPages,
@@ -1781,7 +1801,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const cat = await getCategoryById(catId);
     const catName = cat?.name || 'Category';
     const catEvents = await getEvents({ status: 'approved', categoryId: catId });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatCategoryEvents(catName, catEvents, 1, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatCategoryEvents(catName, catEvents, 1, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -1803,7 +1824,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const cat = await getCategoryById(catId);
     const catName = cat?.name || 'Category';
     const catEvents = await getEvents({ status: 'approved', categoryId: catId });
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatCategoryEvents(catName, catEvents, targetPage, 5);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatCategoryEvents(catName, catEvents, targetPage, 5, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: targetPage,
       totalPages,
@@ -1848,7 +1870,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       return;
     }
     const card = formatSingleEvent(ev);
-    const postUrl = buildChannelPostUrl(ev);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const postUrl = buildChannelPostUrl(ev, linkOpts);
     const inlineRows = [];
     if (postUrl) {
       inlineRows.push([{ text: t('events.read_full_post_btn', 'en'), url: postUrl }]);
