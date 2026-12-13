@@ -514,7 +514,8 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
 
     await handleCallbackQueryUpdate(makeQuery(5001, 'sub:skipc'), {});
     const sessAfterSkip = state.tables.sessions.find((s) => s.userId === 5001);
-    assert.equal(sessAfterSkip.state, SUBMISSION_STATES.TITLE);
+    assert.equal(sessAfterSkip.state, SUBMISSION_STATES.CATEGORY);
+    assert.equal(sessAfterSkip.data.club, 1);
     assert.equal(sessAfterSkip.data.raw_content.media_type, 'text');
     assert.equal(sessAfterSkip.data.raw_content.caption, '');
 

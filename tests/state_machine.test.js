@@ -4,6 +4,7 @@ import {
   extractRawContent,
   extractTelegramIdFromMessage,
   processTitleInput,
+  advanceAfterContent,
   processCustomClubInput,
   processCustomCategoryInput,
   processDateTimeInput,
@@ -116,9 +117,16 @@ describe('State Machine & Submission Flows', () => {
     assert.match(error, /forward a message.*type their numeric Telegram ID/);
   });
 
-  it('auto-fills club when user represents exactly 1 club and advances directly to CATEGORY', () => {
+  it('stores title and advances to CONTENT step before media/description', () => {
+    const res = processTitleInput({}, 'Hackathon 2026');
+
+    assert.equal(res.nextState, SUBMISSION_STATES.CONTENT);
+    assert.equal(res.draft.title, 'Hackathon 2026');
+  });
+
+  it('auto-fills club when user represents exactly 1 club and advances directly to CATEGORY after content', () => {
     const verifiedClubs = [{ id: 10, name: 'AASTU Coding Club' }];
-    const res = processTitleInput({}, 'Hackathon 2026', verifiedClubs);
+    const res = advanceAfterContent({ title: 'Hackathon 2026' }, verifiedClubs);
 
     assert.equal(res.nextState, SUBMISSION_STATES.CATEGORY);
     assert.equal(res.draft.title, 'Hackathon 2026');
@@ -127,12 +135,12 @@ describe('State Machine & Submission Flows', () => {
     assert.equal(res.draft.is_custom_club, false);
   });
 
-  it('shows club picker when user represents multiple clubs', () => {
+  it('shows club picker when user represents multiple clubs after content', () => {
     const verifiedClubs = [
       { id: 10, name: 'AASTU Coding Club' },
       { id: 20, name: 'AASTU AI Society' },
     ];
-    const res = processTitleInput({}, 'AI Summit 2026', verifiedClubs);
+    const res = advanceAfterContent({ title: 'AI Summit 2026' }, verifiedClubs);
 
     assert.equal(res.nextState, SUBMISSION_STATES.CLUB);
     assert.equal(res.draft.title, 'AI Summit 2026');

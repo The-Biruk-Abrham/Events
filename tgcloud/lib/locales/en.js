@@ -164,7 +164,11 @@ export default {
   'submit.step_title_no_media':
     '📝 *Step 1 of 5: Title*\n' +
     'Please enter a short Title for this post (e.g. _Robotics Workshop 2026_):',
-  'submit.skip_content_btn': '⏭️ Skip (enter details manually)',
+  'submit.intro_after_title': ({ title }) =>
+    `✅ *Title:* ${title}\n\n` +
+    '📝 *Step 2: Flyer / Description (Optional)*\n' +
+    'Forward an announcement post (with photo, video, or text), send a flyer/description now, or tap *Skip*:',
+  'submit.skip_content_btn': '⏭️ Skip (no description/media)',
   'submit.step_title_edit':
     '✏️ *Edit Title*\nPlease enter the updated event title:',
   'submit.title_required': 'Please enter a valid title:',

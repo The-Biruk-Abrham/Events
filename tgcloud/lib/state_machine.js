@@ -344,9 +344,9 @@ export function renderSubmissionPreview(sub, isDirectPublish = false) {
 
 /**
  * State transition for Title received.
- * Returns { nextState, error, autoSelectedClub }
+ * Advances to CONTENT (or CONFIRM when editing from preview).
  */
-export function processTitleInput(draft, titleText, verifiedClubs = []) {
+export function processTitleInput(draft, titleText) {
   const cleanTitle = (titleText || '').trim();
   if (!cleanTitle) {
     return { error: 'Please enter a valid title:' };
@@ -356,20 +356,33 @@ export function processTitleInput(draft, titleText, verifiedClubs = []) {
 
   if (updatedDraft.editing_from_preview) {
     delete updatedDraft.editing_from_preview;
+    delete updatedDraft.editing_field;
     return {
       nextState: SUBMISSION_STATES.CONFIRM,
       draft: updatedDraft,
     };
   }
 
-  // Check verified clubs count
+  return {
+    nextState: SUBMISSION_STATES.CONTENT,
+    draft: updatedDraft,
+  };
+}
+
+/**
+ * State transition after CONTENT (media/description or Skip) is received.
+ * Auto-selects the organizer if user represents exactly 1 club.
+ */
+export function advanceAfterContent(draft, verifiedClubs = []) {
+  const updatedDraft = { ...draft };
   if (verifiedClubs.length === 1) {
     const singleClub = verifiedClubs[0];
     updatedDraft.club = singleClub.id;
     updatedDraft.club_name = singleClub.name;
     updatedDraft.is_custom_club = false;
+    const pType = updatedDraft.program_type || 'event';
     return {
-      nextState: SUBMISSION_STATES.CATEGORY,
+      nextState: pType === 'announcement' ? SUBMISSION_STATES.ANN_DATE_PROMPT : SUBMISSION_STATES.CATEGORY,
       draft: updatedDraft,
       autoSelectedClub: singleClub,
     };

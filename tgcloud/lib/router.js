@@ -79,6 +79,7 @@ import {
   extractTelegramIdFromMessage,
   renderSubmissionPreview,
   processTitleInput,
+  advanceAfterContent,
   processCustomClubInput,
   processCustomCategoryInput,
   processDateTimeInput,
@@ -441,6 +442,42 @@ async function sendAdminPendingNotification(event) {
       console.error('[router] Failed to send admin pending notification:', e);
       return null;
     }
+  }
+}
+
+async function advanceAfterContentStep(userId, updatedDraft, { isAlbum = false, editQuery = null, chatId = null } = {}) {
+  const verifiedClubs = updatedDraft.verified_clubs || (await getClubsForOfficer(userId));
+  const res = advanceAfterContent(updatedDraft, verifiedClubs);
+  if (isAlbum) {
+    // Atomic transition ensures only the first item of concurrent album messages transitions state
+    const transitioned = await transitionSession(userId, SUBMISSION_STATES.CONTENT, res.nextState, res.draft);
+    if (!transitioned) {
+      // Another concurrent update from the same album already transitioned the session
+      return;
+    }
+  } else {
+    await setSession(userId, res.nextState, res.draft);
+  }
+
+  const albumNotice = isAlbum ? t('submit.album_first_item_note', 'en') : '';
+  let promptText;
+  let kb;
+  if (res.nextState === SUBMISSION_STATES.ANN_DATE_PROMPT) {
+    promptText = albumNotice + t('ann.date_prompt', 'en');
+    kb = buildYesSkipKeyboard(t('ann.date_pick', 'en'), 'sub:ad:yes', t('ann.date_skip', 'en'), 'sub:ad:skip');
+  } else if (res.nextState === SUBMISSION_STATES.CATEGORY) {
+    const cats = await getCategories();
+    kb = buildSubmissionCategoryKeyboard(cats);
+    promptText = albumNotice + t('submit.step_club_auto_selected', 'en', { clubName: safeEscape(res.autoSelectedClub.name) });
+  } else {
+    kb = buildClubPickerKeyboard(verifiedClubs, isOwner(userId));
+    promptText = albumNotice + t('submit.step_club_picker', 'en');
+  }
+
+  if (editQuery) {
+    await safeEditQueryMessage(editQuery, promptText, kb);
+  } else {
+    await api.sendMessage({ chat_id: chatId, text: promptText, parse_mode: 'Markdown', reply_markup: kb });
   }
 }
 
@@ -1199,30 +1236,12 @@ export async function handleMessageUpdate(message, ctx) {
         raw_content: raw,
         media_group_id: isAlbum ? String(message.media_group_id) : null,
       };
-
-      if (isAlbum) {
-        // Atomic transition ensures only the first item of concurrent album messages transitions state
-        const transitioned = await transitionSession(userId, SUBMISSION_STATES.CONTENT, SUBMISSION_STATES.TITLE, updatedDraft);
-        if (!transitioned) {
-          // Another concurrent update from the same album already transitioned the session
-          return;
-        }
-      } else {
-        await setSession(userId, SUBMISSION_STATES.TITLE, updatedDraft);
-      }
-
-      const albumNotice = isAlbum ? t('submit.album_first_item_note', 'en') : '';
-      await api.sendMessage({
-        chat_id: chatId,
-        text: albumNotice + t('submit.step_title', 'en'),
-        parse_mode: 'Markdown',
-      });
+      await advanceAfterContentStep(userId, updatedDraft, { isAlbum, chatId });
       return;
     }
 
     if (state === SUBMISSION_STATES.TITLE) {
-      const verifiedClubs = data.verified_clubs || (await getClubsForOfficer(userId));
-      const res = processTitleInput(data, message.text, verifiedClubs);
+      const res = processTitleInput(data, message.text);
       if (res.error) {
         await api.sendMessage({ chat_id: chatId, text: res.error });
         return;
@@ -1231,26 +1250,18 @@ export async function handleMessageUpdate(message, ctx) {
 
       if (res.nextState === SUBMISSION_STATES.CONFIRM) {
         await showSubmissionPreview(res.draft, { chatId });
-      } else if (res.nextState === SUBMISSION_STATES.CATEGORY && (res.draft.program_type || 'event') === 'announcement') {
-        await setSession(userId, SUBMISSION_STATES.ANN_DATE_PROMPT, res.draft);
-        await api.sendMessage({
-          chat_id: chatId,
-          text: t('ann.date_prompt', 'en'),
-          parse_mode: 'Markdown',
-          reply_markup: buildYesSkipKeyboard(t('ann.date_pick', 'en'), 'sub:ad:yes', t('ann.date_skip', 'en'), 'sub:ad:skip'),
-        });
-      } else if (res.nextState === SUBMISSION_STATES.CATEGORY) {
-        const cats = await getCategories();
-        const kb = buildSubmissionCategoryKeyboard(cats);
-        const prompt = t('submit.step_club_auto_selected', 'en', { clubName: safeEscape(res.autoSelectedClub.name) });
-        await api.sendMessage({ chat_id: chatId, text: prompt, parse_mode: 'Markdown', reply_markup: kb });
       } else {
-        const kb = buildClubPickerKeyboard(verifiedClubs, isOwner(userId));
+        const skipCancelKb = {
+          inline_keyboard: [
+            [{ text: t('submit.skip_content_btn', 'en'), callback_data: 'sub:skipc' }],
+            [{ text: t('common.cancel', 'en'), callback_data: 'sub:x' }],
+          ],
+        };
         await api.sendMessage({
           chat_id: chatId,
-          text: t('submit.step_club_picker', 'en'),
+          text: t('submit.intro_after_title', 'en', { title: safeEscape(res.draft.title) }),
           parse_mode: 'Markdown',
-          reply_markup: kb,
+          reply_markup: skipCancelKb,
         });
       }
       return;
@@ -1913,14 +1924,13 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       const pType = data.split(':')[2];
       const validType = ['event', 'opportunity', 'announcement'].includes(pType) ? pType : 'event';
       const updatedDraft = { ...draft, program_type: validType };
-      await setSession(userId, SUBMISSION_STATES.CONTENT, updatedDraft);
+      await setSession(userId, SUBMISSION_STATES.TITLE, updatedDraft);
       const cancelKb = {
         inline_keyboard: [
-          [{ text: t('submit.skip_content_btn', 'en'), callback_data: 'sub:skipc' }],
           [{ text: t('common.cancel', 'en'), callback_data: 'sub:x' }],
         ],
       };
-      await safeEditQueryMessage(query, t('submit.intro', 'en'), cancelKb);
+      await safeEditQueryMessage(query, t('submit.step_title_no_media', 'en'), cancelKb);
       return;
     }
 
@@ -1942,8 +1952,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         },
         media_group_id: null,
       };
-      await setSession(userId, SUBMISSION_STATES.TITLE, updatedDraft);
-      await safeEditQueryMessage(query, t('submit.step_title_no_media', 'en'));
+      await advanceAfterContentStep(userId, updatedDraft, { editQuery: query });
       return;
     }
 
