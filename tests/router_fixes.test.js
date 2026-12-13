@@ -192,6 +192,7 @@ registerHooks({
 const { handleMessageUpdate, handleCallbackQueryUpdate } = await import('../tgcloud/lib/router.js');
 const { createEvent, finalizeBroadcastRetry } = await import('../tgcloud/lib/services/events.js');
 const { addAdmin, removeAdmin, getActiveAdmins } = await import('../tgcloud/lib/services/admins.js');
+const { getCommandsForRole } = await import('../tgcloud/lib/commands.js');
 const { OWNER_ID } = await import('../tgcloud/lib/config.js');
 const { SUBMISSION_STATES, OWNER_STATES } = await import('../tgcloud/lib/state_machine.js');
 
@@ -405,5 +406,49 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     const activeAfterRm = await getActiveAdmins();
     assert.equal(activeAfterRm.some((a) => a.telegramId === 7777), false);
     assert.match(state.apiCalls.find((c) => c.method === 'editMessageText').params.text, /Moderator Removed/);
+  });
+
+  it('6. Syncs role-based / commands for regular users (no /submit), reps, admins, and owner', async () => {
+    const pubCmds = getCommandsForRole({}).map((c) => c.command);
+    assert.equal(pubCmds.includes('submit'), false);
+    assert.equal(pubCmds.includes('pending'), false);
+    assert.equal(pubCmds.includes('add_admin'), false);
+
+    const repCmds = getCommandsForRole({ isOfficer: true }).map((c) => c.command);
+    assert.equal(repCmds.includes('submit'), true);
+    assert.equal(repCmds.includes('pending'), false);
+
+    const admCmds = getCommandsForRole({ isAdmin: true }).map((c) => c.command);
+    assert.equal(admCmds.includes('submit'), true);
+    assert.equal(admCmds.includes('pending'), true);
+    assert.equal(admCmds.includes('add_admin'), false);
+
+    const ownCmds = getCommandsForRole({ isOwner: true }).map((c) => c.command);
+    assert.equal(ownCmds.includes('submit'), true);
+    assert.equal(ownCmds.includes('add_admin'), true);
+    assert.equal(ownCmds.includes('seed'), true);
+
+    // Regular user /start deletes per-chat override (falls back to default without /submit)
+    state.apiCalls = [];
+    await handleMessageUpdate({
+      from: { id: 9999, first_name: 'Student' },
+      chat: { id: 9999, type: 'private' },
+      text: '/start',
+    }, {});
+    assert.ok(state.apiCalls.some((c) => c.method === 'deleteMyCommands' && c.params.scope.chat_id === 9999));
+
+    // /setup sets default scope without /submit and per-chat scopes for owner/admin/rep
+    state.apiCalls = [];
+    await handleMessageUpdate({
+      from: { id: OWNER_ID, first_name: 'Owner' },
+      chat: { id: OWNER_ID, type: 'private' },
+      text: '/setup',
+    }, {});
+    const defaultSet = state.apiCalls.find((c) => c.method === 'setMyCommands' && c.params.scope?.type === 'default');
+    assert.ok(defaultSet);
+    assert.equal(defaultSet.params.commands.some((c) => c.command === 'submit'), false);
+    const ownerSet = state.apiCalls.find((c) => c.method === 'setMyCommands' && c.params.scope?.chat_id === OWNER_ID);
+    assert.ok(ownerSet);
+    assert.equal(ownerSet.params.commands.some((c) => c.command === 'add_admin'), true);
   });
 });

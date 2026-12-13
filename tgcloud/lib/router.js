@@ -68,6 +68,7 @@ import {
   removeOfficer,
 } from './services/officers.js';
 import { getActiveAdmins, addAdmin, removeAdmin } from './services/admins.js';
+import { syncDefaultCommands, syncUserCommands } from './commands.js';
 import { getSession, setSession, clearSession, transitionSession } from './session.js';
 import {
   SUBMISSION_STATES,
@@ -115,6 +116,23 @@ import {
   addisToUnixSec,
   getAddisComponents,
 } from './time.js';
+
+/**
+ * Syncs the '/' command menu for a user based on their current DB roles.
+ */
+async function syncCommandsForUserId(targetUserId) {
+  if (!targetUserId) return;
+  const ownerFlag = isOwner(targetUserId);
+  const adminFlag = await isAdmin(targetUserId);
+  const officerFlag = await isVerifiedRep(targetUserId);
+  await syncUserCommands({
+    api,
+    userId: targetUserId,
+    isOwner: ownerFlag,
+    isAdmin: adminFlag,
+    isOfficer: officerFlag,
+  });
+}
 
 /**
  * Logs full error details and returns a safe, user-facing message without leaking internals.
@@ -506,22 +524,27 @@ export async function handleMessageUpdate(message, ctx) {
       return;
     }
 
-    await api.setMyCommands({
-      commands: [
-        { command: 'start', description: 'Main menu and campus events overview' },
-        { command: 'today', description: "View events happening today at AASTU" },
-        { command: 'week', description: 'View the 7-day upcoming campus schedule' },
-        { command: 'online', description: 'View upcoming online events' },
-        { command: 'deadlines', description: 'View open deadlines & registrations' },
-        { command: 'opportunities', description: 'Browse open opportunities & sign-ups' },
-        { command: 'events', description: 'Browse events filtered by category' },
-        { command: 'submit', description: 'Submit a new club event (verified officers)' },
-        { command: 'cancel', description: 'Cancel active action and return to main menu' },
-        { command: 'whoami', description: 'Display your Telegram User ID' },
-        { command: 'chatid', description: 'Display the current Chat ID' },
-        { command: 'help', description: 'Show bot commands and guide' },
-      ],
-    });
+    await syncDefaultCommands(api, isConfigured(ADMIN_GROUP_ID) ? ADMIN_GROUP_ID : null);
+    await syncCommandsForUserId(OWNER_ID);
+
+    const activeAdmins = await getActiveAdmins();
+    const seenIds = new Set([Number(OWNER_ID)]);
+    for (const adm of activeAdmins) {
+      if (!seenIds.has(Number(adm.telegramId))) {
+        seenIds.add(Number(adm.telegramId));
+        await syncCommandsForUserId(adm.telegramId);
+      }
+    }
+    const allClubs = await getClubs();
+    for (const c of allClubs) {
+      const offs = await getOfficersForClub(c.id);
+      for (const offId of offs) {
+        if (!seenIds.has(Number(offId))) {
+          seenIds.add(Number(offId));
+          await syncCommandsForUserId(offId);
+        }
+      }
+    }
 
     await api.sendMessage({ chat_id: chatId, text: t('command.setup_success', 'en') });
     return;
@@ -551,7 +574,8 @@ export async function handleMessageUpdate(message, ctx) {
   // 5. Start & Help Commands
   if (text === '/help') {
     const userIsOwner = isOwner(userId);
-    const userIsOfficer = (await isVerifiedRep(userId)) || userIsOwner;
+    const userIsAdmin = await isAdmin(userId);
+    const userIsOfficer = (await isVerifiedRep(userId)) || userIsOwner || userIsAdmin;
     const officerLines = userIsOfficer ? t('start.officer_command_line', 'en') : '';
     const ownerLines = userIsOwner ? t('start.owner_commands', 'en') : '';
     const guideText = t('help.guide', 'en', { officerLines, ownerLines });
@@ -563,13 +587,20 @@ export async function handleMessageUpdate(message, ctx) {
   if (text.startsWith('/start')) {
     await clearSession(userId);
     const userIsOwner = isOwner(userId);
-    const userIsOfficer = (await isVerifiedRep(userId)) || userIsOwner;
+    const userIsAdmin = await isAdmin(userId);
+    const userIsOfficer = (await isVerifiedRep(userId)) || userIsOwner || userIsAdmin;
+
+    if (message.chat?.type === 'private') {
+      await syncCommandsForUserId(userId);
+    }
 
     let roleBadge = '';
     if (userIsOwner) {
       roleBadge = '👑 _Logged in as Bot Owner (Full Access)_';
+    } else if (userIsAdmin) {
+      roleBadge = '🛡️ _Logged in as Admin Moderator_';
     } else if (userIsOfficer) {
-      roleBadge = '🏛️ _Logged in as Verified Club Officer_';
+      roleBadge = '🏛️ _Logged in as Verified Organizer Representative_';
     }
 
     const welcome = t('start.welcome', 'en', {
@@ -960,6 +991,7 @@ export async function handleMessageUpdate(message, ctx) {
       try {
         const { club, officers } = await addOfficer(userId, data.club_id, targetId);
         await clearSession(userId);
+        await syncCommandsForUserId(targetId);
         const officersListStr = officers.map((o) => `\`${o}\``).join(', ');
         const reply = t('owner.officer_added_success', 'en', {
           clubName: safeEscape(club.name),
@@ -984,6 +1016,7 @@ export async function handleMessageUpdate(message, ctx) {
       try {
         const { club, officers } = await removeOfficer(userId, data.club_id, targetId);
         await clearSession(userId);
+        await syncCommandsForUserId(targetId);
         const officersListStr = officers.length > 0 ? officers.map((o) => `\`${o}\``).join(', ') : '_None_';
         const reply = t('owner.officer_removed_success', 'en', {
           clubName: safeEscape(club.name),
@@ -1008,6 +1041,7 @@ export async function handleMessageUpdate(message, ctx) {
         const cleanName = targetName && !targetName.startsWith('ID `') ? targetName : '';
         await addAdmin(userId, targetId, cleanName, 'moderator');
         await clearSession(userId);
+        await syncCommandsForUserId(targetId);
         const activeAdmins = await getActiveAdmins();
         const reply = t('owner.admin_added_success', 'en', {
           adminId: targetId,
@@ -1030,6 +1064,7 @@ export async function handleMessageUpdate(message, ctx) {
       try {
         await removeAdmin(userId, targetId);
         await clearSession(userId);
+        await syncCommandsForUserId(targetId);
         const activeAdmins = await getActiveAdmins();
         const reply = t('owner.admin_removed_success', 'en', {
           adminId: targetId,
@@ -2734,6 +2769,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       try {
         await removeAdmin(userId, targetId);
         await clearSession(userId);
+        await syncCommandsForUserId(targetId);
         const activeAdmins = await getActiveAdmins();
         const reply = t('owner.admin_removed_success', 'en', {
           adminId: targetId,
@@ -2783,6 +2819,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       try {
         const { club, officers } = await removeOfficer(userId, clubId, officerId);
         await clearSession(userId);
+        await syncCommandsForUserId(officerId);
         const officersListStr = officers.length > 0 ? officers.map((o) => `\`${o}\``).join(', ') : '_None_';
         const reply = t('owner.officer_removed_success', 'en', {
           clubName: safeEscape(club.name),
