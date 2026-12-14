@@ -591,4 +591,30 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     assert.ok(seedAskCbs.includes('own:seed'));
     assert.ok(seedAskCbs.includes('own:panel'));
   });
+
+  it('10. Admin moderator (not a club rep) sees Submit Post and Pending Queue on /start and Main Menu', async () => {
+    const ADMIN_ID = 8888;
+    state.tables.admins.push({ telegramId: ADMIN_ID, name: 'Mod Alice', permissionLevel: 'moderator', isActive: true });
+
+    await handleMessageUpdate({ chat: { id: ADMIN_ID, type: 'private' }, from: { id: ADMIN_ID, first_name: 'Alice' }, text: '/start' }, {});
+    const startMsg = state.apiCalls.find((c) => c.method === 'sendMessage' && c.params.chat_id === ADMIN_ID);
+    assert.match(startMsg.params.text, /Admin Moderator/);
+    const startCbs = startMsg.params.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(startCbs.includes('btn:submit'));
+    assert.ok(startCbs.includes('adm:pending'));
+    assert.ok(!startCbs.includes('own:panel'));
+
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, 'btn:main_menu'), {});
+    const mainEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
+    assert.match(mainEdit.params.text, /Admin Moderator/);
+    const mainCbs = mainEdit.params.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(mainCbs.includes('btn:submit'));
+    assert.ok(mainCbs.includes('adm:pending'));
+
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, 'adm:pending'), {});
+    const pendingEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
+    assert.ok(pendingEdit);
+  });
 });

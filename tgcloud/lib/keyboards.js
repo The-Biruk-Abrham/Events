@@ -8,7 +8,7 @@ import { getCategoryEmoji } from './formatters.js';
 /**
  * Builds quick action keyboard for /start.
  */
-export function buildStartKeyboard({ isOwner = false, isOfficer = false, lang = 'en' } = {}) {
+export function buildStartKeyboard({ isOwner = false, isAdmin = false, isOfficer = false, lang = 'en' } = {}) {
   const keyboard = [
     [
       { text: t('btn.today', lang), callback_data: 'btn:today' },
@@ -27,9 +27,15 @@ export function buildStartKeyboard({ isOwner = false, isOfficer = false, lang = 
     ],
   ];
 
-  if (isOwner || isOfficer) {
+  if (isOwner || isAdmin || isOfficer) {
     keyboard.push([
       { text: t('btn.submit', lang), callback_data: 'btn:submit' },
+    ]);
+  }
+
+  if (isAdmin && !isOwner) {
+    keyboard.push([
+      { text: t('btn.view_pending', lang), callback_data: 'adm:pending' },
     ]);
   }
 

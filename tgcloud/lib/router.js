@@ -485,6 +485,58 @@ async function advanceAfterContentStep(userId, updatedDraft, { isAlbum = false, 
   }
 }
 
+async function getRoleMenuState(userId) {
+  const userIsOwner = isOwner(userId);
+  const userIsAdmin = await isAdmin(userId);
+  const userIsOfficer = (await isVerifiedRep(userId)) || userIsOwner || userIsAdmin;
+
+  let roleBadge = '';
+  if (userIsOwner) {
+    roleBadge = '👑 _Logged in as Bot Owner (Full Access)_';
+  } else if (userIsAdmin) {
+    roleBadge = '🛡️ _Logged in as Admin Moderator_';
+  } else if (userIsOfficer) {
+    roleBadge = '🏛️ _Logged in as Verified Organizer Representative_';
+  }
+
+  const kb = buildStartKeyboard({
+    isOwner: userIsOwner,
+    isAdmin: userIsAdmin,
+    isOfficer: userIsOfficer,
+  });
+
+  return { userIsOwner, userIsAdmin, userIsOfficer, roleBadge, kb };
+}
+
+async function sendPendingQueue(chatId, { editQuery = null, doneKeyboard = null } = {}) {
+  const pendingEvents = await getEvents({ status: 'pending' });
+  if (pendingEvents.length === 0) {
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, '✅ No events currently pending approval.', doneKeyboard);
+    } else {
+      await api.sendMessage({ chat_id: chatId, text: '✅ No events currently pending approval.' });
+    }
+    return;
+  }
+  const headerText = `📋 *Pending Approvals (${pendingEvents.length} events):*`;
+  if (editQuery) {
+    await safeEditQueryMessage(editQuery, headerText, doneKeyboard);
+  } else {
+    await api.sendMessage({ chat_id: chatId, text: headerText, parse_mode: 'Markdown' });
+  }
+  for (const ev of pendingEvents) {
+    const card = formatSingleEvent(ev);
+    const kb = buildAdminApprovalKeyboard(ev.id);
+    await api.sendMessage({
+      chat_id: chatId,
+      text: card,
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: kb,
+    });
+  }
+}
+
 async function buildAdminsSummaryText() {
   const activeAdmins = await getActiveAdmins();
   const lines = [
@@ -574,9 +626,7 @@ export async function handleMessageUpdate(message, ctx) {
   // 2. Cancel Command (Works from ANY state)
   if (text === '/cancel') {
     await clearSession(userId);
-    const userIsOwner = isOwner(userId);
-    const userIsOfficer = await isVerifiedRep(userId);
-    const kb = buildStartKeyboard({ isOwner: userIsOwner, isOfficer: userIsOfficer });
+    const { kb } = await getRoleMenuState(userId);
     await api.sendMessage({
       chat_id: chatId,
       text: t('common.cancelled', 'en'),
@@ -645,41 +695,26 @@ export async function handleMessageUpdate(message, ctx) {
 
   // 5. Start & Help Commands
   if (text === '/help') {
-    const userIsOwner = isOwner(userId);
-    const userIsAdmin = await isAdmin(userId);
-    const userIsOfficer = (await isVerifiedRep(userId)) || userIsOwner || userIsAdmin;
+    const { userIsOwner, userIsOfficer, kb } = await getRoleMenuState(userId);
     const officerLines = userIsOfficer ? t('start.officer_command_line', 'en') : '';
     const ownerLines = userIsOwner ? t('start.owner_commands', 'en') : '';
     const guideText = t('help.guide', 'en', { officerLines, ownerLines });
-    const kb = buildStartKeyboard({ isOwner: userIsOwner, isOfficer: userIsOfficer });
     await api.sendMessage({ chat_id: chatId, text: guideText, parse_mode: 'Markdown', reply_markup: kb });
     return;
   }
 
   if (text.startsWith('/start')) {
     await clearSession(userId);
-    const userIsOwner = isOwner(userId);
-    const userIsAdmin = await isAdmin(userId);
-    const userIsOfficer = (await isVerifiedRep(userId)) || userIsOwner || userIsAdmin;
+    const { roleBadge, kb } = await getRoleMenuState(userId);
 
     if (message.chat?.type === 'private') {
       await syncCommandsForUserId(userId);
-    }
-
-    let roleBadge = '';
-    if (userIsOwner) {
-      roleBadge = '👑 _Logged in as Bot Owner (Full Access)_';
-    } else if (userIsAdmin) {
-      roleBadge = '🛡️ _Logged in as Admin Moderator_';
-    } else if (userIsOfficer) {
-      roleBadge = '🏛️ _Logged in as Verified Organizer Representative_';
     }
 
     const welcome = t('start.welcome', 'en', {
       name: user?.first_name || 'Student',
       roleBadge,
     });
-    const kb = buildStartKeyboard({ isOwner: userIsOwner, isOfficer: userIsOfficer });
     await api.sendMessage({ chat_id: chatId, text: welcome, parse_mode: 'Markdown', reply_markup: kb });
     return;
   }
@@ -1051,27 +1086,7 @@ export async function handleMessageUpdate(message, ctx) {
       await api.sendMessage({ chat_id: chatId, text: t('common.access_denied', 'en') });
       return;
     }
-    const pendingEvents = await getEvents({ status: 'pending' });
-    if (pendingEvents.length === 0) {
-      await api.sendMessage({ chat_id: chatId, text: '✅ No events currently pending approval.' });
-      return;
-    }
-    await api.sendMessage({
-      chat_id: chatId,
-      text: `📋 *Pending Approvals (${pendingEvents.length} events):*`,
-      parse_mode: 'Markdown',
-    });
-    for (const ev of pendingEvents) {
-      const card = formatSingleEvent(ev);
-      const kb = buildAdminApprovalKeyboard(ev.id);
-      await api.sendMessage({
-        chat_id: chatId,
-        text: card,
-        parse_mode: 'HTML',
-        link_preview_options: { is_disabled: true },
-        reply_markup: kb,
-      });
-    }
+    await sendPendingQueue(chatId);
     return;
   }
 
@@ -1588,19 +1603,11 @@ export async function handleCallbackQueryUpdate(query, ctx) {
   if (data === 'btn:main_menu') {
     await ack();
     await clearSession(userId);
-    const userIsOwner = isOwner(userId);
-    const userIsOfficer = (await isVerifiedRep(userId)) || userIsOwner;
-    let roleBadge = '';
-    if (userIsOwner) {
-      roleBadge = '👑 _Logged in as Bot Owner (Full Access)_';
-    } else if (userIsOfficer) {
-      roleBadge = '🏛️ _Logged in as Verified Club Officer_';
-    }
+    const { roleBadge, kb } = await getRoleMenuState(userId);
     const welcome = t('start.welcome', 'en', {
       name: user?.first_name || 'Student',
       roleBadge,
     });
-    const kb = buildStartKeyboard({ isOwner: userIsOwner, isOfficer: userIsOfficer });
     await safeEditQueryMessage(query, welcome, kb);
     return;
   }
@@ -1949,9 +1956,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     if (data === 'sub:x') {
       await ack();
       await clearSession(userId);
-      const userIsOwner = isOwner(userId);
-      const userIsOfficer = (await isVerifiedRep(userId)) || userIsOwner;
-      const kb = buildStartKeyboard({ isOwner: userIsOwner, isOfficer: userIsOfficer });
+      const { kb } = await getRoleMenuState(userId);
       await safeEditQueryMessage(query, t('common.cancelled', 'en'), kb);
       return;
     }
@@ -2631,6 +2636,13 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       return;
     }
 
+    if (data === 'adm:pending') {
+      await ack();
+      const { kb: menuKb } = await getRoleMenuState(userId);
+      await sendPendingQueue(query.message.chat.id, { editQuery: query, doneKeyboard: menuKb });
+      return;
+    }
+
     if (data.startsWith('adm:app:')) {
       const eventId = parseInt(data.split(':')[2], 10);
       let approved = null;
@@ -2969,23 +2981,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
 
     if (data === 'own:pending') {
       await ack();
-      const pendingEvents = await getEvents({ status: 'pending' });
-      if (pendingEvents.length === 0) {
-        await safeEditQueryMessage(query, '✅ No events currently pending approval.', buildOwnerDoneKeyboard());
-        return;
-      }
-      await safeEditQueryMessage(query, `📋 *Pending Approvals (${pendingEvents.length} events):*`, buildOwnerDoneKeyboard());
-      for (const ev of pendingEvents) {
-        const card = formatSingleEvent(ev);
-        const kb = buildAdminApprovalKeyboard(ev.id);
-        await api.sendMessage({
-          chat_id: query.message.chat.id,
-          text: card,
-          parse_mode: 'HTML',
-          link_preview_options: { is_disabled: true },
-          reply_markup: kb,
-        });
-      }
+      await sendPendingQueue(query.message.chat.id, { editQuery: query, doneKeyboard: buildOwnerDoneKeyboard() });
       return;
     }
 
