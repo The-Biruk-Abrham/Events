@@ -3,7 +3,7 @@
 // Sessions automatically expire after 1 hour of inactivity.
 
 import { db } from 'sdk';
-import { eq, and } from 'sdk/db';
+import { eq, and, lt } from 'sdk/db';
 import { sessions } from '../schema.js';
 import { nowSec } from './time.js';
 import { SESSION_TTL_SECONDS } from './config.js';
@@ -77,5 +77,13 @@ export async function transitionSession(userId, expectedState, newState, data = 
     .run();
 
   return Boolean(res && res.rowsAffected > 0);
+}
+
+/**
+ * Deletes expired sessions older than SESSION_TTL_SECONDS.
+ */
+export async function cleanupExpiredSessions() {
+  const cutoff = nowSec() - SESSION_TTL_SECONDS;
+  await db.delete(sessions).where(lt(sessions.updatedAt, cutoff)).run();
 }
 

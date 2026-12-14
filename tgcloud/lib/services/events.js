@@ -483,3 +483,41 @@ export async function finalizeBroadcastRetry(actorId, eventId, channelMessageId,
 
   return await getEventById(numericId);
 }
+
+/**
+ * Cancels/unpublishes an event so it no longer appears in public lists.
+ * Only admins or the owner can cancel/unpublish.
+ */
+export async function cancelOrDeleteEvent(actorId, eventId) {
+  const adminAllowed = await canPublishDirectly(actorId);
+  if (!adminAllowed) {
+    throw userError('Permission denied: Only Admins and the Owner can unpublish events.', 'PERMISSION_DENIED');
+  }
+  const numericId = Number(eventId);
+  const existing = await getEventById(numericId);
+  if (!existing) {
+    throw userError('Event not found.', 'NOT_FOUND');
+  }
+  await db.update(events)
+    .set({ status: 'cancelled' })
+    .where(eq(events.id, numericId))
+    .run();
+
+  return await getEventById(numericId);
+}
+
+/**
+ * Returns recent submissions created by a specific Telegram user, newest first.
+ */
+export async function getEventsBySubmitter(userId, limit = 15) {
+  if (!userId) return [];
+  const uid = Number(userId);
+  const all = await db.select().from(events).all();
+  const mine = all.filter((ev) => {
+    const raw = ev.rawContent || ev.raw_content || {};
+    return Number(raw.submitter_telegram_id) === uid;
+  });
+  mine.sort((a, b) => (b.createdAt ?? b.created_at ?? b.id ?? 0) - (a.createdAt ?? a.created_at ?? a.id ?? 0));
+  const hydrated = await Promise.all(mine.slice(0, limit).map(hydrateEvent));
+  return hydrated;
+}

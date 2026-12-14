@@ -76,6 +76,7 @@ export default {
   'btn.announcements': '📢 Announcements',
   'btn.categories': '🏷️ Browse by Category',
   'btn.submit': '📝 Submit Post',
+  'btn.mysubmissions': '📋 My Submissions',
   'btn.add_club_admin': '➕ Add Representative',
   'btn.remove_club_admin': '➖ Remove Representative',
   'btn.register_club': '🏛️ Register New Organizer',
@@ -322,6 +323,20 @@ export default {
   'admin.submitter_rejected_dm': ({ title }) =>
     '⚠️ *Event Submission Update*\n\n' +
     `Your submission for *${title}* was not approved by the moderation team.`,
+  'admin.submitter_rejected_with_reason_dm': ({ title, reason }) =>
+    '⚠️ *Event Submission Update*\n\n' +
+    `Your submission for *${title}* was not approved.\n\n💬 *Reason:* ${reason}`,
+  'admin.reject_reason_prompt': ({ title }) =>
+    `❌ Rejecting *${title}*.\n\nType a short reason to send to the submitter, or tap *Skip Reason* to reject immediately:`,
+  'admin.reject_skip_btn': '⏭️ Skip Reason & Reject',
+  'events.unpublish_btn': '🗑️ Unpublish / Cancel',
+  'events.unpublish_confirm': ({ title }) =>
+    `⚠️ <b>Unpublish &amp; Cancel "${title}"?</b>\n\nThis will remove it from all bot lists and delete the channel post if possible.`,
+  'events.unpublish_confirm_btn': '✅ Yes, Unpublish',
+  'events.unpublished_success': ({ title }) =>
+    `🚫 <b>"${title}"</b> has been cancelled and unpublished.`,
+  'mysubmissions.header': ({ count }) => `📋 <b>My Submissions · ${count}</b>\n\n`,
+  'mysubmissions.empty': '📋 <b>My Submissions</b>\n\nYou have not submitted any posts yet.',
   'admin.broadcast_failed_dm': ({ title }) =>
     `⚠️ Your event *${title}* was approved, but an issue occurred while broadcasting it to the channel. ` +
     'The admin team has been alerted to retry posting.',

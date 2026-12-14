@@ -24,6 +24,7 @@ import {
   formatAnnouncementEvents,
   formatCategoryEvents,
   formatAdminPendingCard,
+  escapeHtml,
   safeEscape,
 } from './formatters.js';
 import {
@@ -64,6 +65,8 @@ import {
   revertEventToPending,
   claimPendingBroadcastRetry,
   finalizeBroadcastRetry,
+  cancelOrDeleteEvent,
+  getEventsBySubmitter,
 } from './services/events.js';
 import { getClubs, getClubById, createClub } from './services/clubs.js';
 import {
@@ -74,7 +77,7 @@ import {
 } from './services/officers.js';
 import { getActiveAdmins, addAdmin, removeAdmin } from './services/admins.js';
 import { syncDefaultCommands, syncUserCommands } from './commands.js';
-import { getSession, setSession, clearSession, transitionSession } from './session.js';
+import { getSession, setSession, clearSession, transitionSession, cleanupExpiredSessions } from './session.js';
 import {
   SUBMISSION_STATES,
   OWNER_STATES,
@@ -112,6 +115,7 @@ import {
 import {
   broadcastEventToChannel,
   updateChannelMessageInPlace,
+  deleteChannelMessages,
 } from './broadcast.js';
 import { buildChannelPostUrl, resolveChannelLinkOpts } from './links.js';
 import { runSeed } from './seed.js';
@@ -509,6 +513,7 @@ async function getRoleMenuState(userId) {
 }
 
 async function sendPendingQueue(chatId, { editQuery = null, doneKeyboard = null } = {}) {
+  try { await cleanupExpiredSessions(); } catch (e) {}
   const pendingEvents = await getEvents({ status: 'pending' });
   if (pendingEvents.length === 0) {
     if (editQuery) {
@@ -535,6 +540,65 @@ async function sendPendingQueue(chatId, { editQuery = null, doneKeyboard = null 
       reply_markup: kb,
     });
   }
+}
+
+function formatMySubmissionsText(mine) {
+  if (!mine || mine.length === 0) {
+    return t('mysubmissions.empty', 'en');
+  }
+  const statusMap = {
+    pending: '⏳ Pending',
+    approved: '✅ Approved',
+    rejected: '❌ Rejected',
+    cancelled: '🚫 Cancelled',
+  };
+  const lines = [t('mysubmissions.header', 'en', { count: mine.length })];
+  mine.forEach((ev, idx) => {
+    const badge = statusMap[ev.status] || escapeHtml(String(ev.status || ''));
+    lines.push(`<b>#${idx + 1}</b> · ${escapeHtml(ev.title || 'Untitled')} — ${badge}`);
+  });
+  return lines.join('\n');
+}
+
+async function finalizeRejection(actorId, eventId, adminUser, reason = '', { cardChatId = null, cardMessageId = null, editQuery = null } = {}) {
+  const rejected = await rejectEvent(actorId, eventId);
+  const adminName = adminUser.first_name || adminUser.username || String(actorId);
+  const summary = t('admin.rejected_card', 'en', {
+    adminName: safeEscape(adminName),
+    title: safeEscape(rejected.title),
+    club: safeEscape(rejected.club_name || rejected.custom_club || 'Organizer'),
+  });
+
+  if (editQuery) {
+    await safeEditQueryMessage(editQuery, summary);
+  }
+  if (cardChatId && cardMessageId) {
+    try {
+      await api.editMessageText({
+        chat_id: cardChatId,
+        message_id: cardMessageId,
+        text: summary,
+        parse_mode: 'Markdown',
+      });
+    } catch (e) {
+      // Ignore if already edited or message unchanged
+    }
+  }
+
+  const raw = rejected.raw_content || rejected.rawContent || {};
+  if (raw.submitter_telegram_id) {
+    try {
+      const dmText = reason
+        ? t('admin.submitter_rejected_with_reason_dm', 'en', { title: safeEscape(rejected.title), reason: safeEscape(reason) })
+        : t('admin.submitter_rejected_dm', 'en', { title: safeEscape(rejected.title) });
+      await api.sendMessage({
+        chat_id: raw.submitter_telegram_id,
+        text: dmText,
+        parse_mode: 'Markdown',
+      });
+    } catch (e) {}
+  }
+  return rejected;
 }
 
 async function buildAdminsSummaryText() {
@@ -890,6 +954,23 @@ export async function handleMessageUpdate(message, ctx) {
   }
 
   // 9. Submit Command
+  if (text === '/mysubmissions') {
+    const allowed = await canSubmit(userId);
+    if (!allowed) {
+      await api.sendMessage({ chat_id: chatId, text: t('submit.access_restricted', 'en') });
+      return;
+    }
+    const mine = await getEventsBySubmitter(userId);
+    const { kb } = await getRoleMenuState(userId);
+    await api.sendMessage({
+      chat_id: chatId,
+      text: formatMySubmissionsText(mine),
+      parse_mode: 'HTML',
+      reply_markup: kb,
+    });
+    return;
+  }
+
   if (text === '/submit') {
     const allowed = await canSubmit(userId);
     if (!allowed) {
@@ -1097,6 +1178,29 @@ export async function handleMessageUpdate(message, ctx) {
     const state = session.state;
     const data = session.data || {};
 
+    // Collect subsequent items of a multi-photo/video album arriving concurrently after item #1
+    if (
+      message.media_group_id &&
+      data.media_group_id &&
+      String(message.media_group_id) === String(data.media_group_id) &&
+      state !== SUBMISSION_STATES.CONTENT
+    ) {
+      const extraRaw = extractRawContent(message, user);
+      const existingIds = data.raw_content?.file_ids || [];
+      const newIds = (extraRaw.file_ids || []).filter((id) => !existingIds.includes(id));
+      if (newIds.length > 0 && existingIds.length < 10) {
+        const mergedDraft = {
+          ...data,
+          raw_content: {
+            ...(data.raw_content || {}),
+            file_ids: [...existingIds, ...newIds].slice(0, 10),
+          },
+        };
+        await setSession(userId, state, mergedDraft);
+      }
+      return;
+    }
+
     // Album deduplication: If incoming message has a media_group_id matching an already captured media_group_id in this session,
     // ignore it safely so subsequent photos of an album do not corrupt session or fail title input.
     if (message.media_group_id && data.media_group_id && String(message.media_group_id) === String(data.media_group_id)) {
@@ -1232,6 +1336,22 @@ export async function handleMessageUpdate(message, ctx) {
         });
         await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown', reply_markup: buildOwnerDoneKeyboard() });
       } catch (err) {
+        await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
+      }
+      return;
+    }
+
+    if (state === ADMIN_STATES.REJECT_REASON) {
+      const reason = (message.text || '').trim();
+      try {
+        await finalizeRejection(userId, data.event_id, user, reason, {
+          cardChatId: data.card_chat_id,
+          cardMessageId: data.card_message_id,
+        });
+        await clearSession(userId);
+        await api.sendMessage({ chat_id: chatId, text: '❌ Submission rejected and submitter notified.' });
+      } catch (err) {
+        await clearSession(userId);
         await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
       }
       return;
@@ -1937,6 +2057,19 @@ export async function handleCallbackQueryUpdate(query, ctx) {
   }
 
   // 2. Submission button start
+  if (data === 'btn:mysubmissions') {
+    await ack();
+    const allowed = await canSubmit(userId);
+    if (!allowed) {
+      await safeEditQueryMessage(query, t('submit.access_restricted', 'en'));
+      return;
+    }
+    const mine = await getEventsBySubmitter(userId);
+    const { kb } = await getRoleMenuState(userId);
+    await safeEditQueryMessage(query, formatMySubmissionsText(mine), kb, 'HTML');
+    return;
+  }
+
   if (data === 'btn:submit') {
     await ack();
     const allowed = await canSubmit(userId);
@@ -1972,6 +2105,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const inlineRows = [];
     if (postUrl) {
       inlineRows.push([{ text: t('events.read_full_post_btn', 'en'), url: postUrl }]);
+    }
+    if (ev.status === 'approved' && (await canPublishDirectly(userId))) {
+      inlineRows.push([{ text: t('events.unpublish_btn', 'en'), callback_data: `adm:del_ask:${ev.id}` }]);
     }
     inlineRows.push([
       { text: t('btn.today', 'en'), callback_data: 'btn:today' },
@@ -2793,37 +2929,108 @@ export async function handleCallbackQueryUpdate(query, ctx) {
 
     if (data.startsWith('adm:rej:')) {
       const eventId = parseInt(data.split(':')[2], 10);
-      let rejected = null;
+      const ev = await getEventById(eventId);
+      if (!ev || ev.status !== 'pending') {
+        await ack(t('admin.already_processed', 'en'), true);
+        return;
+      }
+      await ack();
+      await setSession(userId, ADMIN_STATES.REJECT_REASON, {
+        event_id: eventId,
+        card_chat_id: query.message?.chat?.id || null,
+        card_message_id: query.message?.message_id || null,
+      });
+      await api.sendMessage({
+        chat_id: query.message.chat.id,
+        text: t('admin.reject_reason_prompt', 'en', { title: safeEscape(ev.title) }),
+        parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [
+            [{ text: t('admin.reject_skip_btn', 'en'), callback_data: `adm:rejskip:${eventId}` }],
+            [{ text: t('common.cancel', 'en'), callback_data: `adm:rejx:${eventId}` }],
+          ],
+        },
+      });
+      return;
+    }
+
+    if (data.startsWith('adm:rejskip:')) {
+      const eventId = parseInt(data.split(':')[2], 10);
+      const session = await getSession(userId);
+      const sData = session?.state === ADMIN_STATES.REJECT_REASON ? session.data : {};
       try {
-        rejected = await rejectEvent(userId, eventId);
+        await finalizeRejection(userId, eventId, user, '', {
+          cardChatId: sData.card_chat_id,
+          cardMessageId: sData.card_message_id,
+          editQuery: sData.card_chat_id ? null : query,
+        });
+        await ack();
+        await clearSession(userId);
+        if (sData.card_chat_id) {
+          await safeEditQueryMessage(query, '❌ Submission rejected.');
+        }
       } catch (err) {
         if (err.code === 'ALREADY_APPROVED' || err.code === 'ALREADY_REJECTED') {
           await ack(t('admin.already_processed', 'en'), true);
           return;
         }
         await ack(formatUserError(err), true);
+      }
+      return;
+    }
+
+    if (data.startsWith('adm:rejx:')) {
+      await ack();
+      await clearSession(userId);
+      await safeEditQueryMessage(query, t('common.cancelled', 'en'));
+      return;
+    }
+
+    if (data.startsWith('adm:del_ask:')) {
+      await ack();
+      const eventId = parseInt(data.split(':')[2], 10);
+      const ev = await getEventById(eventId);
+      if (!ev) {
+        await safeEditQueryMessage(query, t('common.not_found', 'en'));
         return;
       }
+      await safeEditQueryMessage(
+        query,
+        t('events.unpublish_confirm', 'en', { title: escapeHtml(ev.title || 'Event') }),
+        {
+          inline_keyboard: [
+            [{ text: t('events.unpublish_confirm_btn', 'en'), callback_data: `adm:del:${ev.id}` }],
+            [{ text: t('common.cancel', 'en'), callback_data: `ev:v:${ev.id}` }],
+          ],
+        },
+        'HTML'
+      );
+      return;
+    }
 
+    if (data.startsWith('adm:del:')) {
       await ack();
-
-      const adminName = user.first_name || user.username || String(userId);
-      const summary = t('admin.rejected_card', 'en', {
-        adminName: safeEscape(adminName),
-        title: safeEscape(rejected.title),
-        club: safeEscape(rejected.club_name),
-      });
-      await safeEditQueryMessage(query, summary);
-
-      const raw = rejected.raw_content || rejected.rawContent || {};
-      if (raw.submitter_telegram_id) {
-        try {
-          await api.sendMessage({
-            chat_id: raw.submitter_telegram_id,
-            text: t('admin.submitter_rejected_dm', 'en', { title: safeEscape(rejected.title) }),
-            parse_mode: 'Markdown',
+      const eventId = parseInt(data.split(':')[2], 10);
+      try {
+        const cancelled = await cancelOrDeleteEvent(userId, eventId);
+        const raw = cancelled.raw_content || cancelled.rawContent || {};
+        if (cancelled.channelMessageId && CHANNEL_ID) {
+          await deleteChannelMessages({
+            api,
+            channelId: CHANNEL_ID,
+            messageId: cancelled.channelMessageId,
+            extraMessageId: raw.channel_extra_message_id,
           });
-        } catch (e) {}
+        }
+        const { kb } = await getRoleMenuState(userId);
+        await safeEditQueryMessage(
+          query,
+          t('events.unpublished_success', 'en', { title: escapeHtml(cancelled.title || 'Event') }),
+          kb,
+          'HTML'
+        );
+      } catch (err) {
+        await safeEditQueryMessage(query, formatUserError(err));
       }
       return;
     }
@@ -3013,6 +3220,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
 
     if (data === 'own:seed') {
       await ack();
+      try { await cleanupExpiredSessions(); } catch (e) {}
       const logs = await runSeed(userId);
       const logText = logs.length > 0 ? logs.join('\n') : 'All sample categories, organizers, and events already exist.';
       await safeEditQueryMessage(query, `🌱 *Sample Data Seeded:*\n\n\`\`\`\n${logText}\n\`\`\``, buildOwnerDoneKeyboard());

@@ -30,6 +30,7 @@ export function buildStartKeyboard({ isOwner = false, isAdmin = false, isOfficer
   if (isOwner || isAdmin || isOfficer) {
     keyboard.push([
       { text: t('btn.submit', lang), callback_data: 'btn:submit' },
+      { text: t('btn.mysubmissions', lang), callback_data: 'btn:mysubmissions' },
     ]);
   }
 

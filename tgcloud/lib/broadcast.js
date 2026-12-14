@@ -53,6 +53,7 @@ export function prepareBroadcastPayload(event, useMarkdown = true, opts = {}) {
         isMedia: true,
         mediaType,
         fileId: fileIds[0],
+        fileIds,
         mediaCaption: postText,
         followUpText: null,
         replyMarkup,
@@ -76,6 +77,7 @@ export function prepareBroadcastPayload(event, useMarkdown = true, opts = {}) {
       isMedia: true,
       mediaType,
       fileId: fileIds[0],
+      fileIds,
       mediaCaption,
       followUpText: postText,
       replyMarkup,
@@ -129,7 +131,16 @@ export async function broadcastEventToChannel({ api, event, channelId }) {
         reply_markup: payload.replyMarkup,
       };
 
-      if (payload.mediaType === 'photo') {
+      const fileIds = Array.isArray(payload.fileIds) ? payload.fileIds : [payload.fileId];
+      if (fileIds.length > 1 && ['photo', 'video'].includes(payload.mediaType)) {
+        const media = fileIds.slice(0, 10).map((fid, idx) => ({
+          type: payload.mediaType,
+          media: fid,
+          ...(idx === 0 && payload.mediaCaption ? { caption: payload.mediaCaption, parse_mode: parseMode } : {}),
+        }));
+        const groupRes = await api.sendMediaGroup({ chat_id: channelId, media });
+        sentMsg = Array.isArray(groupRes) ? groupRes[0] : groupRes;
+      } else if (payload.mediaType === 'photo') {
         sentMsg = await api.sendPhoto({ ...baseParams, photo: payload.fileId });
       } else if (payload.mediaType === 'video') {
         sentMsg = await api.sendVideo({ ...baseParams, video: payload.fileId });
@@ -268,5 +279,28 @@ export async function updateChannelMessageInPlace({ api, event, channelId, messa
     console.warn('[broadcast] editMessage in place failed:', err);
     return false;
   }
+}
+
+/**
+ * Deletes broadcasted message(s) from the public channel.
+ * Swallows errors if the message was already deleted or >48h old.
+ */
+export async function deleteChannelMessages({ api, channelId, messageId, extraMessageId = null }) {
+  if (!channelId || !messageId) return false;
+  let ok = false;
+  try {
+    await api.deleteMessage({ chat_id: channelId, message_id: Number(messageId) });
+    ok = true;
+  } catch (err) {
+    console.warn('[broadcast] deleteMessage failed:', err);
+  }
+  if (extraMessageId) {
+    try {
+      await api.deleteMessage({ chat_id: channelId, message_id: Number(extraMessageId) });
+    } catch (err) {
+      console.warn('[broadcast] deleteMessage (extra) failed:', err);
+    }
+  }
+  return ok;
 }
 

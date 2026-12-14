@@ -25,6 +25,7 @@ function matchWhere(row, cond) {
   if (cond.type === 'and') return cond.conds.every((c) => matchWhere(row, c));
   if (cond.type === 'eq') return row[cond.col] === cond.val;
   if (cond.type === 'isNull') return row[cond.col] === null || row[cond.col] === undefined;
+  if (cond.type === 'lt') return Number(row[cond.col]) < Number(cond.val);
   return true;
 }
 
@@ -101,6 +102,7 @@ function match(row, cond) {
   if (cond.type === 'and') return cond.conds.every((c) => match(row, c));
   if (cond.type === 'eq') return row[cond.col] === cond.val;
   if (cond.type === 'isNull') return row[cond.col] === null || row[cond.col] === undefined;
+  if (cond.type === 'lt') return Number(row[cond.col]) < Number(cond.val);
   return true;
 }
 export const db = {
@@ -144,7 +146,7 @@ export const and = (...conds) => ({ type: 'and', conds });
 export const isNull = (col) => ({ type: 'isNull', col });
 export const asc = (col) => col;
 export const gte = () => ({});
-export const lt = () => ({});
+export const lt = (col, val) => ({ type: 'lt', col, val });
 export const sql = () => ({});
 `;
 
@@ -616,5 +618,92 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, 'adm:pending'), {});
     const pendingEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
     assert.ok(pendingEdit);
+  });
+
+  it('11. Supports /mysubmissions, optional rejection reason, unpublish/cancel, multi-photo album broadcast, and session cleanup', async () => {
+    const ADMIN_ID = 8888;
+    state.tables.admins.push({ telegramId: ADMIN_ID, name: 'Mod Alice', permissionLevel: 'moderator', isActive: true });
+
+    const now = Math.floor(Date.now() / 1000);
+    state.tables.events.push(
+      {
+        id: 1,
+        title: 'Pending Talk',
+        status: 'pending',
+        clubId: 1,
+        startDatetime: now + 3600,
+        rawContent: { submitter_telegram_id: 5001, media_type: 'text', caption: 'Details' },
+        createdAt: now - 10,
+      },
+      {
+        id: 2,
+        title: 'Live Seminar',
+        status: 'approved',
+        clubId: 1,
+        channelMessageId: 777,
+        startDatetime: now + 7200,
+        rawContent: { submitter_telegram_id: 5001, media_type: 'text', caption: 'Live' },
+        createdAt: now - 5,
+      }
+    );
+
+    // 1) /mysubmissions shows user's submissions with status badges
+    state.apiCalls.length = 0;
+    await handleMessageUpdate({ chat: { id: 5001, type: 'private' }, from: { id: 5001 }, text: '/mysubmissions' }, {});
+    const myMsg = state.apiCalls.find((c) => c.method === 'sendMessage' && c.params.chat_id === 5001);
+    assert.match(myMsg.params.text, /Pending Talk.*⏳ Pending/);
+    assert.match(myMsg.params.text, /Live Seminar.*✅ Approved/);
+
+    // 2) Optional rejection reason
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, 'adm:rej:1'), {});
+    const rejSess = state.tables.sessions.find((s) => s.userId === ADMIN_ID);
+    assert.equal(rejSess.data.event_id, 1);
+
+    state.apiCalls.length = 0;
+    await handleMessageUpdate({ chat: { id: ADMIN_ID, type: 'private' }, from: { id: ADMIN_ID, first_name: 'Alice' }, text: 'Missing venue details' }, {});
+    assert.equal(state.tables.events.find((e) => e.id === 1).status, 'rejected');
+    const dmToSub = state.apiCalls.find((c) => c.method === 'sendMessage' && c.params.chat_id === 5001);
+    assert.match(dmToSub.params.text, /Missing venue details/);
+
+    // 3) Admin unpublishes/cancels approved event
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, 'ev:v:2'), {});
+    const viewEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
+    const viewCbs = viewEdit.params.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(viewCbs.includes('adm:del_ask:2'));
+
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, 'adm:del:2'), {});
+    assert.equal(state.tables.events.find((e) => e.id === 2).status, 'cancelled');
+    assert.ok(state.apiCalls.some((c) => c.method === 'deleteMessage' && c.params.message_id === 777));
+
+    // 4) Multi-photo album broadcast uses sendMediaGroup
+    const { broadcastEventToChannel } = await import('../tgcloud/lib/broadcast.js');
+    state.apiCalls.length = 0;
+    const fakeApi = {
+      sendMediaGroup: async (p) => { state.apiCalls.push({ method: 'sendMediaGroup', params: p }); return [{ message_id: 888 }, { message_id: 889 }]; },
+    };
+    const bRes = await broadcastEventToChannel({
+      api: fakeApi,
+      channelId: -100123456,
+      event: {
+        title: 'Album Event',
+        start_datetime: now + 3600,
+        raw_content: { media_type: 'photo', file_ids: ['f1', 'f2'], caption: 'Two photos' },
+      },
+    });
+    assert.equal(bRes.channelMessageId, 888);
+    assert.equal(state.apiCalls.find((c) => c.method === 'sendMediaGroup').params.media.length, 2);
+
+    // 5) Periodic session cleanup removes only expired sessions
+    const { cleanupExpiredSessions } = await import('../tgcloud/lib/session.js');
+    state.tables.sessions.push(
+      { userId: 111, state: 'x', data: {}, updatedAt: now - 999999 },
+      { userId: 222, state: 'y', data: {}, updatedAt: now }
+    );
+    await cleanupExpiredSessions();
+    assert.ok(!state.tables.sessions.some((s) => s.userId === 111));
+    assert.ok(state.tables.sessions.some((s) => s.userId === 222));
   });
 });

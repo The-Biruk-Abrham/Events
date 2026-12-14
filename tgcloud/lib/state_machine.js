@@ -54,6 +54,7 @@ export const OWNER_STATES = {
 
 export const ADMIN_STATES = {
   EDIT_INPUT: 'adm:edit_input',
+  REJECT_REASON: 'adm:reject_reason',
 };
 
 export const UNIDENTIFIABLE_FORWARD_ERROR =

@@ -19,6 +19,11 @@ export const SUBMIT_COMMAND = {
   description: 'Submit an event, opportunity, or announcement',
 };
 
+export const MY_SUBMISSIONS_COMMAND = {
+  command: 'mysubmissions',
+  description: 'View status of your submitted posts',
+};
+
 export const ADMIN_ONLY_COMMANDS = [
   { command: 'pending', description: 'View pending submissions awaiting approval' },
   { command: 'whoami', description: 'Display your Telegram User ID & role' },
@@ -44,13 +49,13 @@ export const OWNER_ONLY_COMMANDS = [
 export function getCommandsForRole({ isOwner = false, isAdmin = false, isOfficer = false } = {}) {
   const base = [...PUBLIC_COMMANDS];
   if (isOwner) {
-    return [...base, SUBMIT_COMMAND, ...ADMIN_ONLY_COMMANDS, ...OWNER_ONLY_COMMANDS];
+    return [...base, SUBMIT_COMMAND, MY_SUBMISSIONS_COMMAND, ...ADMIN_ONLY_COMMANDS, ...OWNER_ONLY_COMMANDS];
   }
   if (isAdmin) {
-    return [...base, SUBMIT_COMMAND, ...ADMIN_ONLY_COMMANDS];
+    return [...base, SUBMIT_COMMAND, MY_SUBMISSIONS_COMMAND, ...ADMIN_ONLY_COMMANDS];
   }
   if (isOfficer) {
-    return [...base, SUBMIT_COMMAND];
+    return [...base, SUBMIT_COMMAND, MY_SUBMISSIONS_COMMAND];
   }
   return base;
 }
