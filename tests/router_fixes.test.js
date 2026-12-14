@@ -706,4 +706,64 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     assert.ok(!state.tables.sessions.some((s) => s.userId === 111));
     assert.ok(state.tables.sessions.some((s) => s.userId === 222));
   });
+
+  it('12. Rep can request edit on approved event, sending REP EDITED card to Admin Group for approval or rejection', async () => {
+    const ADMIN_ID = 8888;
+    state.tables.admins.push({ telegramId: ADMIN_ID, name: 'Mod Alice', permissionLevel: 'moderator', isActive: true });
+
+    const now = Math.floor(Date.now() / 1000);
+    state.tables.events.push(
+      {
+        id: 2,
+        title: 'AI Meetup',
+        status: 'approved',
+        clubId: 1,
+        location: 'Old Hall',
+        channelMessageId: 555,
+        startDatetime: now + 3600,
+        rawContent: { submitter_telegram_id: 5001, media_type: 'text', caption: 'Meetup' },
+        createdAt: now,
+      },
+      {
+        id: 3,
+        title: 'Original Title',
+        status: 'approved',
+        clubId: 1,
+        location: 'Room 1',
+        startDatetime: now + 7200,
+        rawContent: { submitter_telegram_id: 5001, media_type: 'text', caption: 'Talk' },
+        createdAt: now,
+      }
+    );
+
+    // Rep opens edit menu and picks location
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(5001, 'rep:edt:2'), {});
+    await handleCallbackQueryUpdate(makeQuery(5001, 'rep:ef:l:2'), {});
+    await handleMessageUpdate({ chat: { id: 5001, type: 'private' }, from: { id: 5001, first_name: 'Rep' }, text: 'New Hall C' }, {});
+
+    // Original approved event remains untouched until admin approves
+    assert.equal(state.tables.events.find((e) => e.id === 2).location, 'Old Hall');
+    const admCard = state.apiCalls.find((c) => c.method === 'sendMessage' && String(c.params.chat_id).startsWith('-100'));
+    assert.match(admCard.params.text, /REP EDITED/);
+    assert.match(admCard.params.text, /New Hall C/);
+    const admCbs = admCard.params.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(admCbs.includes('adm:eapp:2'));
+    assert.ok(admCbs.includes('adm:erej:2'));
+
+    // Admin approves edit -> updates DB + channel message in place + notifies rep
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, 'adm:eapp:2'), {});
+    assert.equal(state.tables.events.find((e) => e.id === 2).location, 'New Hall C');
+    assert.ok(state.apiCalls.some((c) => c.method === 'editMessageText' && c.params.message_id === 555));
+    assert.ok(state.apiCalls.some((c) => c.method === 'sendMessage' && c.params.chat_id === 5001 && /approved/i.test(c.params.text)));
+
+    // Rep requests edit on event 3, admin rejects -> original stays intact
+    await handleCallbackQueryUpdate(makeQuery(5001, 'rep:ef:t:3'), {});
+    await handleMessageUpdate({ chat: { id: 5001, type: 'private' }, from: { id: 5001, first_name: 'Rep' }, text: 'Changed Title' }, {});
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, 'adm:erej:3'), {});
+    assert.equal(state.tables.events.find((e) => e.id === 3).title, 'Original Title');
+    assert.ok(state.apiCalls.some((c) => c.method === 'sendMessage' && c.params.chat_id === 5001 && /not approved/i.test(c.params.text)));
+  });
 });

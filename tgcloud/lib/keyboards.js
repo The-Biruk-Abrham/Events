@@ -358,6 +358,42 @@ export function buildAdminEditFieldKeyboard(eventId, lang = 'en') {
 }
 
 /**
+ * Builds field selection keyboard for Rep-requested edits (sent for Admin approval).
+ */
+export function buildRepEditFieldKeyboard(eventId, lang = 'en') {
+  return {
+    inline_keyboard: [
+      [
+        { text: t('admin.edit_field_title_btn', lang), callback_data: `rep:ef:t:${eventId}` },
+        { text: t('admin.edit_field_date_btn', lang), callback_data: `rep:ef:d:${eventId}` },
+      ],
+      [
+        { text: t('admin.edit_field_loc_btn', lang), callback_data: `rep:ef:l:${eventId}` },
+        { text: t('admin.edit_field_link_btn', lang), callback_data: `rep:ef:lk:${eventId}` },
+      ],
+      [
+        { text: t('admin.edit_field_deadline_btn', lang), callback_data: `rep:ef:dl:${eventId}` },
+        { text: t('common.cancel', lang), callback_data: `rep:ef:x:${eventId}` },
+      ],
+    ],
+  };
+}
+
+/**
+ * Builds Admin Group approval keyboard for a Rep-edited event.
+ */
+export function buildAdminRepEditApprovalKeyboard(eventId, lang = 'en') {
+  return {
+    inline_keyboard: [
+      [
+        { text: t('admin.rep_edit_approve_btn', lang), callback_data: `adm:eapp:${eventId}` },
+        { text: t('admin.rep_edit_reject_btn', lang), callback_data: `adm:erej:${eventId}` },
+      ],
+    ],
+  };
+}
+
+/**
  * Builds club selection keyboard for owner to add or remove officers.
  */
 export function buildOwnerClubPickerKeyboard(clubs, action = 'add', lang = 'en') {

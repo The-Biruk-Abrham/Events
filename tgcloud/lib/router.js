@@ -42,6 +42,8 @@ import {
   buildOpportunityCategoryKeyboard,
   buildAdminApprovalKeyboard,
   buildAdminEditFieldKeyboard,
+  buildRepEditFieldKeyboard,
+  buildAdminRepEditApprovalKeyboard,
   buildOwnerClubPickerKeyboard,
   buildOwnerOfficersListKeyboard,
   buildOwnerAdminsListKeyboard,
@@ -67,6 +69,9 @@ import {
   finalizeBroadcastRetry,
   cancelOrDeleteEvent,
   getEventsBySubmitter,
+  requestRepEdit,
+  approveRepEdit,
+  rejectRepEdit,
 } from './services/events.js';
 import { getClubs, getClubById, createClub } from './services/clubs.js';
 import {
@@ -82,6 +87,7 @@ import {
   SUBMISSION_STATES,
   OWNER_STATES,
   ADMIN_STATES,
+  REP_STATES,
   extractRawContent,
   extractTelegramIdFromMessage,
   renderSubmissionPreview,
@@ -560,6 +566,25 @@ function formatMySubmissionsText(mine) {
   return lines.join('\n');
 }
 
+function buildMySubmissionsKeyboard(mine) {
+  const rows = [];
+  const editable = (mine || [])
+    .map((ev, idx) => ({ ev, num: idx + 1 }))
+    .filter(({ ev }) => ev.status === 'approved' || ev.status === 'pending')
+    .slice(0, 8);
+
+  for (let i = 0; i < editable.length; i += 4) {
+    rows.push(
+      editable.slice(i, i + 4).map(({ ev, num }) => ({
+        text: `✏️ Edit #${num}`,
+        callback_data: `rep:edt:${ev.id}`,
+      }))
+    );
+  }
+  rows.push([{ text: t('common.main_menu', 'en'), callback_data: 'btn:main_menu' }]);
+  return { inline_keyboard: rows };
+}
+
 async function finalizeRejection(actorId, eventId, adminUser, reason = '', { cardChatId = null, cardMessageId = null, editQuery = null } = {}) {
   const rejected = await rejectEvent(actorId, eventId);
   const adminName = adminUser.first_name || adminUser.username || String(actorId);
@@ -961,12 +986,11 @@ export async function handleMessageUpdate(message, ctx) {
       return;
     }
     const mine = await getEventsBySubmitter(userId);
-    const { kb } = await getRoleMenuState(userId);
     await api.sendMessage({
       chat_id: chatId,
       text: formatMySubmissionsText(mine),
       parse_mode: 'HTML',
-      reply_markup: kb,
+      reply_markup: buildMySubmissionsKeyboard(mine),
     });
     return;
   }
@@ -1350,6 +1374,97 @@ export async function handleMessageUpdate(message, ctx) {
         });
         await clearSession(userId);
         await api.sendMessage({ chat_id: chatId, text: '❌ Submission rejected and submitter notified.' });
+      } catch (err) {
+        await clearSession(userId);
+        await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
+      }
+      return;
+    }
+
+    // REP EDIT REQUEST FLOW (sends to Admin Group for approval)
+    if (state === REP_STATES.EDIT_INPUT) {
+      const field = data.field;
+      const eventId = data.event_id;
+      const inputVal = (message.text || '').trim();
+      const updates = {};
+      let changeSummary = '';
+
+      if (field === 'title') {
+        if (!inputVal || inputVal.length > 100) {
+          await api.sendMessage({ chat_id: chatId, text: t('submit.title_too_long', 'en') });
+          return;
+        }
+        updates.title = inputVal;
+        changeSummary = `• *Title:* ${safeEscape(inputVal)}`;
+      } else if (field === 'location') {
+        if (!inputVal) {
+          await api.sendMessage({ chat_id: chatId, text: t('submit.location_empty', 'en') });
+          return;
+        }
+        updates.location = inputVal;
+        changeSummary = `• *Location:* ${safeEscape(inputVal)}`;
+      } else if (field === 'date') {
+        try {
+          updates.startDatetime = parseEventDateTimeInput(inputVal);
+          changeSummary = `• *Date/Time:* ${formatPreviewDateTime(updates.startDatetime)}`;
+        } catch (e) {
+          await api.sendMessage({ chat_id: chatId, text: t('submit.datetime_invalid', 'en'), parse_mode: 'Markdown' });
+          return;
+        }
+      } else if (field === 'link') {
+        if (inputVal.toLowerCase() === 'none' || inputVal.toLowerCase() === 'remove') {
+          updates.linkUrl = null;
+          updates.linkKind = null;
+          changeSummary = '• *Link:* _Removed_';
+        } else {
+          const check = validateHttpUrl(inputVal);
+          if (check.error) {
+            await api.sendMessage({ chat_id: chatId, text: check.error });
+            return;
+          }
+          updates.linkUrl = check.url;
+          changeSummary = `• *Link:* ${check.url}`;
+        }
+      } else if (field === 'deadline') {
+        if (inputVal.toLowerCase() === 'none' || inputVal.toLowerCase() === 'remove') {
+          updates.deadlineDatetime = null;
+          changeSummary = '• *Deadline:* _Removed_';
+        } else {
+          try {
+            updates.deadlineDatetime = parseEventDateTimeInput(inputVal);
+            changeSummary = `• *Deadline:* ${formatPreviewDateTime(updates.deadlineDatetime)}`;
+          } catch (e) {
+            await api.sendMessage({ chat_id: chatId, text: t('submit.datetime_invalid', 'en'), parse_mode: 'Markdown' });
+            return;
+          }
+        }
+      }
+
+      try {
+        const updatedEv = await requestRepEdit(userId, eventId, updates);
+        await clearSession(userId);
+
+        if (isConfigured(ADMIN_GROUP_ID)) {
+          const repName = user?.first_name || user?.username || `ID ${userId}`;
+          const cardText = t('admin.rep_edit_card', 'en', {
+            repName: safeEscape(repName),
+            title: safeEscape(updatedEv.title),
+            club: safeEscape(updatedEv.club_name || updatedEv.custom_club || 'Organizer'),
+            changes: changeSummary,
+          });
+          await api.sendMessage({
+            chat_id: ADMIN_GROUP_ID,
+            text: cardText,
+            parse_mode: 'Markdown',
+            reply_markup: buildAdminRepEditApprovalKeyboard(updatedEv.id),
+          });
+        }
+
+        await api.sendMessage({
+          chat_id: chatId,
+          text: t('rep.edit_submitted_dm', 'en', { title: safeEscape(updatedEv.title) }),
+          parse_mode: 'Markdown',
+        });
       } catch (err) {
         await clearSession(userId);
         await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
@@ -2065,8 +2180,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       return;
     }
     const mine = await getEventsBySubmitter(userId);
-    const { kb } = await getRoleMenuState(userId);
-    await safeEditQueryMessage(query, formatMySubmissionsText(mine), kb, 'HTML');
+    await safeEditQueryMessage(query, formatMySubmissionsText(mine), buildMySubmissionsKeyboard(mine), 'HTML');
     return;
   }
 
@@ -2105,6 +2219,11 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const inlineRows = [];
     if (postUrl) {
       inlineRows.push([{ text: t('events.read_full_post_btn', 'en'), url: postUrl }]);
+    }
+    const rawEv = ev.raw_content || ev.rawContent || {};
+    const isSubmitter = Number(rawEv.submitter_telegram_id) === Number(userId);
+    if ((ev.status === 'approved' || ev.status === 'pending') && isSubmitter) {
+      inlineRows.push([{ text: t('rep.edit_btn', 'en'), callback_data: `rep:edt:${ev.id}` }]);
     }
     if (ev.status === 'approved' && (await canPublishDirectly(userId))) {
       inlineRows.push([{ text: t('events.unpublish_btn', 'en'), callback_data: `adm:del_ask:${ev.id}` }]);
@@ -2811,6 +2930,50 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     return;
   }
 
+  // 3b. Rep edit request callbacks
+  if (data.startsWith('rep:')) {
+    await ack();
+    if (data.startsWith('rep:edt:')) {
+      const eventId = parseInt(data.split(':')[2], 10);
+      const ev = await getEventById(eventId);
+      if (!ev) {
+        await safeEditQueryMessage(query, t('common.not_found', 'en'));
+        return;
+      }
+      await safeEditQueryMessage(
+        query,
+        t('rep.edit_menu_title', 'en', { title: safeEscape(ev.title || 'Event') }),
+        buildRepEditFieldKeyboard(eventId)
+      );
+      return;
+    }
+
+    if (data.startsWith('rep:ef:')) {
+      const parts = data.split(':');
+      const fieldCode = parts[2];
+      const eventId = parseInt(parts[3], 10);
+      if (fieldCode === 'x') {
+        await clearSession(userId);
+        await safeEditQueryMessage(query, t('common.cancelled', 'en'));
+        return;
+      }
+      const fieldMap = { t: 'title', d: 'date', l: 'location', lk: 'link', dl: 'deadline' };
+      const fieldName = fieldMap[fieldCode] || 'title';
+      await setSession(userId, REP_STATES.EDIT_INPUT, { event_id: eventId, field: fieldName });
+      const hint = fieldName === 'date'
+        ? '\n_(Format: `DD/MM/YYYY HH:MM`, Addis Ababa time)_'
+        : (fieldName === 'link'
+          ? '\n_(Send an http/https URL, or `none` to remove)_'
+          : (fieldName === 'deadline' ? '\n_(Send `DD/MM/YYYY HH:MM`, or `none` to remove)_' : ''));
+      await safeEditQueryMessage(
+        query,
+        t('rep.edit_input_prompt', 'en', { fieldName }) + hint,
+        { inline_keyboard: [[{ text: t('common.cancel', 'en'), callback_data: `rep:ef:x:${eventId}` }]] }
+      );
+      return;
+    }
+  }
+
   // 4. Admin moderation callbacks
   if (data.startsWith('adm:')) {
     const adminAllowed = await canPublishDirectly(userId);
@@ -2823,6 +2986,66 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       await ack();
       const { kb: menuKb } = await getRoleMenuState(userId);
       await sendPendingQueue(query.message.chat.id, { editQuery: query, doneKeyboard: menuKb });
+      return;
+    }
+
+    if (data.startsWith('adm:eapp:')) {
+      const eventId = parseInt(data.split(':')[2], 10);
+      try {
+        const { updated, requestedBy } = await approveRepEdit(userId, eventId);
+        await ack();
+        if (updated.channelMessageId && CHANNEL_ID) {
+          const rawUp = updated.raw_content || updated.rawContent || {};
+          await updateChannelMessageInPlace({
+            api,
+            event: updated,
+            channelId: CHANNEL_ID,
+            messageId: updated.channelMessageId,
+            extraMessageId: rawUp.channel_extra_message_id,
+          });
+        }
+        const adminName = user.first_name || user.username || String(userId);
+        await safeEditQueryMessage(
+          query,
+          t('admin.rep_edit_approved_card', 'en', { adminName: safeEscape(adminName), title: safeEscape(updated.title) })
+        );
+        if (requestedBy) {
+          try {
+            await api.sendMessage({
+              chat_id: requestedBy,
+              text: t('rep.edit_approved_dm', 'en', { title: safeEscape(updated.title) }),
+              parse_mode: 'Markdown',
+            });
+          } catch (e) {}
+        }
+      } catch (err) {
+        await ack(formatUserError(err), true);
+      }
+      return;
+    }
+
+    if (data.startsWith('adm:erej:')) {
+      const eventId = parseInt(data.split(':')[2], 10);
+      try {
+        const { event: ev, requestedBy } = await rejectRepEdit(userId, eventId);
+        await ack();
+        const adminName = user.first_name || user.username || String(userId);
+        await safeEditQueryMessage(
+          query,
+          t('admin.rep_edit_rejected_card', 'en', { adminName: safeEscape(adminName), title: safeEscape(ev.title) })
+        );
+        if (requestedBy) {
+          try {
+            await api.sendMessage({
+              chat_id: requestedBy,
+              text: t('rep.edit_rejected_dm', 'en', { title: safeEscape(ev.title) }),
+              parse_mode: 'Markdown',
+            });
+          } catch (e) {}
+        }
+      } catch (err) {
+        await ack(formatUserError(err), true);
+      }
       return;
     }
 

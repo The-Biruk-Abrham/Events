@@ -57,6 +57,10 @@ export const ADMIN_STATES = {
   REJECT_REASON: 'adm:reject_reason',
 };
 
+export const REP_STATES = {
+  EDIT_INPUT: 'rep:edit_input',
+};
+
 export const UNIDENTIFIABLE_FORWARD_ERROR =
   "⚠️ This forward doesn't include the sender's account info (it may be from a channel, " +
   "or the sender has forward privacy on). Please ask them to send you a direct message " +

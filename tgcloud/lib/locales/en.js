@@ -337,6 +337,28 @@ export default {
     `🚫 <b>"${title}"</b> has been cancelled and unpublished.`,
   'mysubmissions.header': ({ count }) => `📋 <b>My Submissions · ${count}</b>\n\n`,
   'mysubmissions.empty': '📋 <b>My Submissions</b>\n\nYou have not submitted any posts yet.',
+  'rep.edit_btn': '✏️ Request Edit',
+  'rep.edit_menu_title': ({ title }) =>
+    `✏️ *Request Edit for:* ${title}\n\nChoose the field that changed (edits go to Admin Group for approval):`,
+  'rep.edit_input_prompt': ({ fieldName }) => `✏️ Enter the new *${fieldName}*:`,
+  'rep.edit_submitted_dm': ({ title }) =>
+    `⏳ Your edit request for *${title}* has been sent to the Admin Group for approval.\n\nThe current post remains live until approved.`,
+  'rep.edit_approved_dm': ({ title }) =>
+    `✅ Your edit for *${title}* was approved and updated!`,
+  'rep.edit_rejected_dm': ({ title }) =>
+    `❌ Your edit request for *${title}* was not approved. The original post remains unchanged.`,
+  'admin.rep_edit_card': ({ repName, title, club, changes }) =>
+    `✏️ *REP EDITED — APPROVAL NEEDED*\n\n` +
+    `📌 *Event:* ${title}\n` +
+    `🏛️ *Organizer:* ${club}\n` +
+    `👤 *Edited by:* ${repName}\n\n` +
+    `*Proposed Changes:*\n${changes}`,
+  'admin.rep_edit_approve_btn': '✅ Approve Edit',
+  'admin.rep_edit_reject_btn': '❌ Reject Edit',
+  'admin.rep_edit_approved_card': ({ adminName, title }) =>
+    `✅ *REP EDIT APPROVED by ${adminName}*\n\n📌 *Event:* ${title}\nUpdated in database and channel.`,
+  'admin.rep_edit_rejected_card': ({ adminName, title }) =>
+    `❌ *REP EDIT REJECTED by ${adminName}*\n\n📌 *Event:* ${title}\nOriginal post kept unchanged.`,
   'admin.broadcast_failed_dm': ({ title }) =>
     `⚠️ Your event *${title}* was approved, but an issue occurred while broadcasting it to the channel. ` +
     'The admin team has been alerted to retry posting.',

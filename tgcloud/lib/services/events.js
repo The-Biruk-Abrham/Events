@@ -521,3 +521,110 @@ export async function getEventsBySubmitter(userId, limit = 15) {
   const hydrated = await Promise.all(mine.slice(0, limit).map(hydrateEvent));
   return hydrated;
 }
+
+function canRepEditEvent(actorId, ev) {
+  const raw = ev.rawContent || ev.raw_content || {};
+  return Number(raw.submitter_telegram_id) === Number(actorId);
+}
+
+/**
+ * Stores a rep's proposed edit in raw_content.pending_edit for Admin Group approval.
+ */
+export async function requestRepEdit(actorId, eventId, fields = {}) {
+  const numericId = Number(eventId);
+  const existing = await getEventById(numericId);
+  if (!existing) {
+    throw userError('Event not found.', 'NOT_FOUND');
+  }
+  const isSubmitter = canRepEditEvent(actorId, existing);
+  const isClubRep = existing.clubId ? await isVerifiedRep(actorId, existing.clubId) : false;
+  const isAdminActor = await canPublishDirectly(actorId);
+  if (!isSubmitter && !isClubRep && !isAdminActor) {
+    throw userError('Permission denied: You can only edit your own club submissions.', 'PERMISSION_DENIED');
+  }
+  if (!['approved', 'pending'].includes(existing.status)) {
+    throw userError('Only pending or approved posts can be edited.', 'INVALID_STATUS');
+  }
+
+  const proposed = {};
+  if (fields.title !== undefined) proposed.title = String(fields.title).trim();
+  if (fields.location !== undefined) proposed.location = String(fields.location).trim();
+  if (fields.startDatetime !== undefined) proposed.startDatetime = Number(fields.startDatetime);
+  if (fields.deadlineDatetime !== undefined) proposed.deadlineDatetime = fields.deadlineDatetime ? Number(fields.deadlineDatetime) : null;
+  if (fields.linkUrl !== undefined) proposed.linkUrl = fields.linkUrl ? String(fields.linkUrl).trim() : null;
+  if (fields.linkKind !== undefined) proposed.linkKind = fields.linkKind || null;
+
+  const raw = { ...(existing.rawContent || existing.raw_content || {}) };
+  raw.pending_edit = {
+    fields: proposed,
+    requested_by: Number(actorId),
+    requested_at: nowSec(),
+  };
+
+  await db.update(events)
+    .set({ rawContent: raw })
+    .where(eq(events.id, numericId))
+    .run();
+
+  return await getEventById(numericId);
+}
+
+/**
+ * Applies a pending rep edit after Admin/Owner approval.
+ */
+export async function approveRepEdit(actorId, eventId) {
+  const allowed = await canPublishDirectly(actorId);
+  if (!allowed) {
+    throw userError('Permission denied: Only Admins and the Owner can approve edits.', 'PERMISSION_DENIED');
+  }
+  const numericId = Number(eventId);
+  const existing = await getEventById(numericId);
+  if (!existing) {
+    throw userError('Event not found.', 'NOT_FOUND');
+  }
+  const raw = { ...(existing.rawContent || existing.raw_content || {}) };
+  const pendingEdit = raw.pending_edit;
+  if (!pendingEdit || !pendingEdit.fields) {
+    throw userError('This edit request has already been processed.', 'ALREADY_PROCESSED');
+  }
+
+  const updates = { ...pendingEdit.fields };
+  delete raw.pending_edit;
+  updates.rawContent = raw;
+
+  await db.update(events)
+    .set(updates)
+    .where(eq(events.id, numericId))
+    .run();
+
+  const updated = await getEventById(numericId);
+  return { updated, requestedBy: pendingEdit.requested_by };
+}
+
+/**
+ * Rejects a pending rep edit without altering the live approved event.
+ */
+export async function rejectRepEdit(actorId, eventId) {
+  const allowed = await canPublishDirectly(actorId);
+  if (!allowed) {
+    throw userError('Permission denied: Only Admins and the Owner can reject edits.', 'PERMISSION_DENIED');
+  }
+  const numericId = Number(eventId);
+  const existing = await getEventById(numericId);
+  if (!existing) {
+    throw userError('Event not found.', 'NOT_FOUND');
+  }
+  const raw = { ...(existing.rawContent || existing.raw_content || {}) };
+  const pendingEdit = raw.pending_edit;
+  if (!pendingEdit) {
+    throw userError('This edit request has already been processed.', 'ALREADY_PROCESSED');
+  }
+  delete raw.pending_edit;
+
+  await db.update(events)
+    .set({ rawContent: raw })
+    .where(eq(events.id, numericId))
+    .run();
+
+  return { event: await getEventById(numericId), requestedBy: pendingEdit.requested_by };
+}
