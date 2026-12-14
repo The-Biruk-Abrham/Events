@@ -346,6 +346,10 @@ export function buildAdminEditFieldKeyboard(eventId, lang = 'en') {
       ],
       [
         { text: t('admin.edit_field_club_btn', lang), callback_data: `adm:ef:cl:${eventId}` },
+        { text: t('admin.edit_field_link_btn', lang), callback_data: `adm:ef:lk:${eventId}` },
+      ],
+      [
+        { text: t('admin.edit_field_deadline_btn', lang), callback_data: `adm:ef:dl:${eventId}` },
         { text: t('admin.edit_field_done_btn', lang), callback_data: `adm:ef:dn:${eventId}` },
       ],
     ],

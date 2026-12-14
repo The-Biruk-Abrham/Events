@@ -1246,7 +1246,46 @@ export async function handleMessageUpdate(message, ctx) {
 
       if (field === 'title') updates.title = inputVal;
       else if (field === 'location') updates.location = inputVal;
-      else if (field === 'date') {
+      else if (field === 'category') {
+        if (!inputVal || inputVal.length > 50) {
+          await api.sendMessage({ chat_id: chatId, text: t('submit.custom_category_too_long', 'en') });
+          return;
+        }
+        updates.customCategory = inputVal;
+        updates.categoryId = null;
+        updates.isCustomCategory = true;
+      } else if (field === 'club') {
+        if (!inputVal || inputVal.length > 50) {
+          await api.sendMessage({ chat_id: chatId, text: t('submit.custom_club_too_long', 'en') });
+          return;
+        }
+        updates.customClub = inputVal;
+        updates.clubId = null;
+        updates.isCustomClub = true;
+      } else if (field === 'link') {
+        if (inputVal.toLowerCase() === 'none' || inputVal.toLowerCase() === 'remove') {
+          updates.linkUrl = null;
+          updates.linkKind = null;
+        } else {
+          const check = validateHttpUrl(inputVal);
+          if (check.error) {
+            await api.sendMessage({ chat_id: chatId, text: check.error });
+            return;
+          }
+          updates.linkUrl = check.url;
+        }
+      } else if (field === 'deadline') {
+        if (inputVal.toLowerCase() === 'none' || inputVal.toLowerCase() === 'remove') {
+          updates.deadlineDatetime = null;
+        } else {
+          try {
+            updates.deadlineDatetime = parseEventDateTimeInput(inputVal);
+          } catch (e) {
+            await api.sendMessage({ chat_id: chatId, text: t('submit.datetime_invalid', 'en'), parse_mode: 'Markdown' });
+            return;
+          }
+        }
+      } else if (field === 'date') {
         try {
           updates.startDatetime = parseEventDateTimeInput(inputVal);
         } catch (e) {
@@ -2672,9 +2711,6 @@ export async function handleCallbackQueryUpdate(query, ctx) {
             event: approved,
             channelId: CHANNEL_ID,
           });
-          if (broadcastRes?.channelMessageId) {
-            await setChannelMessageIds(userId, approved.id, broadcastRes.channelMessageId, broadcastRes.channelExtraMessageId);
-          }
         } catch (bErr) {
           broadcastError = bErr;
           console.error('[router] Channel broadcast error on approval:', bErr);
@@ -2682,22 +2718,21 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       }
 
       if (broadcastError) {
-        // Failed broadcast:
-        // 1. Never leave event approved but unposted: revert status to pending
-        await db.update(events)
-          .set({ status: 'pending', approvedAt: null, approvedBy: null })
-          .where(eq(events.id, approved.id))
-          .run();
+        // Failed broadcast before posting: revert status to pending
+        await revertEventToPending(userId, approved.id);
 
-        // 2. Alert the admin group with retry button
+        // 2. Alert the admin group with retry button (sanitized error)
         if (isConfigured(ADMIN_GROUP_ID)) {
           try {
             const retryKb = buildRetryBroadcastKeyboard(approved.id);
+            const safeErrText = broadcastError instanceof BotApiError
+              ? (broadcastError.description || 'Telegram API error')
+              : 'Channel broadcast failed. Please retry.';
             await api.sendMessage({
               chat_id: ADMIN_GROUP_ID,
               text: t('admin.broadcast_failed_alert', 'en', {
                 title: safeEscape(approved.title),
-                error: safeEscape(broadcastError.message || String(broadcastError)),
+                error: safeEscape(safeErrText),
               }),
               parse_mode: 'Markdown',
               reply_markup: retryKb,
@@ -2722,6 +2757,11 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         return;
       }
 
+      // Broadcast succeeded: persist channel message IDs (never revert to pending if DB save fails)
+      if (broadcastRes?.channelMessageId) {
+        await finalizeBroadcastRetry(userId, approved.id, broadcastRes.channelMessageId, broadcastRes.channelExtraMessageId);
+      }
+
       // 2. Update Admin Group card in place
       const channelInfo = broadcastRes?.channelMessageId ? ` (Channel Post #${broadcastRes.channelMessageId})` : '';
       const adminName = user.first_name || user.username || String(userId);
@@ -2729,9 +2769,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         adminName: safeEscape(adminName),
         channelInfo,
         title: safeEscape(approved.title),
-        club: safeEscape(approved.club_name),
+        club: safeEscape(approved.club_name || approved.custom_club || 'Organizer'),
         time: approved.startDatetime ? formatPreviewDateTime(approved.startDatetime) : 'TBD',
-        location: safeEscape(approved.location),
+        location: safeEscape(approved.location || (approved.isOnline ? '🌐 Online' : 'N/A')),
       });
       await safeEditQueryMessage(query, cardSummary);
 
@@ -2811,12 +2851,20 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         return;
       }
 
+      if (fieldCode === 'x') {
+        await clearSession(userId);
+        await safeEditQueryMessage(query, t('common.cancelled', 'en'));
+        return;
+      }
+
       const fieldMap = {
         t: 'title',
         d: 'date',
         l: 'location',
         c: 'category',
         cl: 'club',
+        lk: 'link',
+        dl: 'deadline',
       };
       const fieldName = fieldMap[fieldCode] || 'title';
 
@@ -2825,10 +2873,16 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         field: fieldName,
       });
 
+      const hint = fieldName === 'link'
+        ? '\n_(Send an http/https URL, or `none` to remove)_'
+        : (fieldName === 'deadline' ? '\n_(Send `DD/MM/YYYY HH:MM`, or `none` to remove)_' : '');
       await api.sendMessage({
         chat_id: chatId,
-        text: t('admin.edit_input_prompt', 'en', { fieldName }),
+        text: t('admin.edit_input_prompt', 'en', { fieldName }) + hint,
         parse_mode: 'Markdown',
+        reply_markup: {
+          inline_keyboard: [[{ text: t('common.cancel', 'en'), callback_data: `adm:ef:x:${eventId}` }]],
+        },
       });
       return;
     }

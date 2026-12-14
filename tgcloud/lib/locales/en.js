@@ -338,7 +338,9 @@ export default {
   'admin.edit_field_date_btn': '📅 Edit Date/Time',
   'admin.edit_field_loc_btn': '📍 Edit Location',
   'admin.edit_field_cat_btn': '🏷️ Edit Category',
-  'admin.edit_field_club_btn': '🏛️ Edit Club',
+  'admin.edit_field_club_btn': '🏛️ Edit Organizer',
+  'admin.edit_field_link_btn': '🔗 Edit Link',
+  'admin.edit_field_deadline_btn': '⏰ Edit Deadline',
   'admin.edit_field_done_btn': '🔙 Done / Back',
   'admin.edit_input_prompt': ({ fieldName }) =>
     `✏️ Enter new value for *${fieldName}* (or send /cancel):`,
