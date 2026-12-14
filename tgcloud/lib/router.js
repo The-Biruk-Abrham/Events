@@ -1067,7 +1067,8 @@ export async function handleMessageUpdate(message, ctx) {
       await api.sendMessage({
         chat_id: chatId,
         text: card,
-        parse_mode: 'Markdown',
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
         reply_markup: kb,
       });
     }
