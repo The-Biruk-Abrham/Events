@@ -765,5 +765,20 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, 'adm:erej:3'), {});
     assert.equal(state.tables.events.find((e) => e.id === 3).title, 'Original Title');
     assert.ok(state.apiCalls.some((c) => c.method === 'sendMessage' && c.params.chat_id === 5001 && /not approved/i.test(c.params.text)));
+
+    // Invalid link in rep edit and admin edit returns friendly validation error with Cancel button
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(5001, 'rep:ef:lk:2'), {});
+    await handleMessageUpdate({ chat: { id: 5001, type: 'private' }, from: { id: 5001 }, text: 'sddg' }, {});
+    const repErrMsg = state.apiCalls.find((c) => c.method === 'sendMessage' && c.params.chat_id === 5001);
+    assert.match(repErrMsg.params.text, /Invalid link/i);
+    assert.equal(repErrMsg.params.reply_markup.inline_keyboard[0][0].callback_data, 'rep:ef:x:2');
+
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, 'adm:ef:lk:2'), {});
+    await handleMessageUpdate({ chat: { id: ADMIN_ID, type: 'private' }, from: { id: ADMIN_ID }, text: 'sddg' }, {});
+    const admErrMsg = state.apiCalls.find((c) => c.method === 'sendMessage' && c.params.chat_id === ADMIN_ID && /Invalid link/i.test(c.params.text));
+    assert.ok(admErrMsg);
+    assert.equal(admErrMsg.params.reply_markup.inline_keyboard[0][0].callback_data, 'adm:ef:x:2');
   });
 });

@@ -103,6 +103,7 @@ import {
   processLinkInput,
   applyLinkKind,
   processLocationInput,
+  validateHttpUrl,
 } from './state_machine.js';
 import {
   generatePickerNonce,
@@ -1389,16 +1390,18 @@ export async function handleMessageUpdate(message, ctx) {
       const updates = {};
       let changeSummary = '';
 
+      const repCancelKb = { inline_keyboard: [[{ text: t('common.cancel', 'en'), callback_data: `rep:ef:x:${eventId}` }]] };
+
       if (field === 'title') {
         if (!inputVal || inputVal.length > 100) {
-          await api.sendMessage({ chat_id: chatId, text: t('submit.title_too_long', 'en') });
+          await api.sendMessage({ chat_id: chatId, text: t('submit.title_too_long', 'en'), reply_markup: repCancelKb });
           return;
         }
         updates.title = inputVal;
         changeSummary = `• *Title:* ${safeEscape(inputVal)}`;
       } else if (field === 'location') {
         if (!inputVal) {
-          await api.sendMessage({ chat_id: chatId, text: t('submit.location_empty', 'en') });
+          await api.sendMessage({ chat_id: chatId, text: t('submit.location_empty', 'en'), reply_markup: repCancelKb });
           return;
         }
         updates.location = inputVal;
@@ -1408,7 +1411,7 @@ export async function handleMessageUpdate(message, ctx) {
           updates.startDatetime = parseEventDateTimeInput(inputVal);
           changeSummary = `• *Date/Time:* ${formatPreviewDateTime(updates.startDatetime)}`;
         } catch (e) {
-          await api.sendMessage({ chat_id: chatId, text: t('submit.datetime_invalid', 'en'), parse_mode: 'Markdown' });
+          await api.sendMessage({ chat_id: chatId, text: t('submit.datetime_invalid', 'en'), parse_mode: 'Markdown', reply_markup: repCancelKb });
           return;
         }
       } else if (field === 'link') {
@@ -1418,8 +1421,8 @@ export async function handleMessageUpdate(message, ctx) {
           changeSummary = '• *Link:* _Removed_';
         } else {
           const check = validateHttpUrl(inputVal);
-          if (check.error) {
-            await api.sendMessage({ chat_id: chatId, text: check.error });
+          if (!check.valid) {
+            await api.sendMessage({ chat_id: chatId, text: t('link.invalid', 'en'), parse_mode: 'Markdown', reply_markup: repCancelKb });
             return;
           }
           updates.linkUrl = check.url;
@@ -1434,7 +1437,7 @@ export async function handleMessageUpdate(message, ctx) {
             updates.deadlineDatetime = parseEventDateTimeInput(inputVal);
             changeSummary = `• *Deadline:* ${formatPreviewDateTime(updates.deadlineDatetime)}`;
           } catch (e) {
-            await api.sendMessage({ chat_id: chatId, text: t('submit.datetime_invalid', 'en'), parse_mode: 'Markdown' });
+            await api.sendMessage({ chat_id: chatId, text: t('submit.datetime_invalid', 'en'), parse_mode: 'Markdown', reply_markup: repCancelKb });
             return;
           }
         }
@@ -1479,11 +1482,13 @@ export async function handleMessageUpdate(message, ctx) {
       const inputVal = (message.text || '').trim();
       const updates = {};
 
+      const admCancelKb = { inline_keyboard: [[{ text: t('common.cancel', 'en'), callback_data: `adm:ef:x:${eventId}` }]] };
+
       if (field === 'title') updates.title = inputVal;
       else if (field === 'location') updates.location = inputVal;
       else if (field === 'category') {
         if (!inputVal || inputVal.length > 50) {
-          await api.sendMessage({ chat_id: chatId, text: t('submit.custom_category_too_long', 'en') });
+          await api.sendMessage({ chat_id: chatId, text: t('submit.custom_category_too_long', 'en'), reply_markup: admCancelKb });
           return;
         }
         updates.customCategory = inputVal;
@@ -1491,7 +1496,7 @@ export async function handleMessageUpdate(message, ctx) {
         updates.isCustomCategory = true;
       } else if (field === 'club') {
         if (!inputVal || inputVal.length > 50) {
-          await api.sendMessage({ chat_id: chatId, text: t('submit.custom_club_too_long', 'en') });
+          await api.sendMessage({ chat_id: chatId, text: t('submit.custom_club_too_long', 'en'), reply_markup: admCancelKb });
           return;
         }
         updates.customClub = inputVal;
@@ -1503,8 +1508,8 @@ export async function handleMessageUpdate(message, ctx) {
           updates.linkKind = null;
         } else {
           const check = validateHttpUrl(inputVal);
-          if (check.error) {
-            await api.sendMessage({ chat_id: chatId, text: check.error });
+          if (!check.valid) {
+            await api.sendMessage({ chat_id: chatId, text: t('link.invalid', 'en'), parse_mode: 'Markdown', reply_markup: admCancelKb });
             return;
           }
           updates.linkUrl = check.url;
@@ -1516,7 +1521,7 @@ export async function handleMessageUpdate(message, ctx) {
           try {
             updates.deadlineDatetime = parseEventDateTimeInput(inputVal);
           } catch (e) {
-            await api.sendMessage({ chat_id: chatId, text: t('submit.datetime_invalid', 'en'), parse_mode: 'Markdown' });
+            await api.sendMessage({ chat_id: chatId, text: t('submit.datetime_invalid', 'en'), parse_mode: 'Markdown', reply_markup: admCancelKb });
             return;
           }
         }
@@ -1524,7 +1529,7 @@ export async function handleMessageUpdate(message, ctx) {
         try {
           updates.startDatetime = parseEventDateTimeInput(inputVal);
         } catch (e) {
-          await api.sendMessage({ chat_id: chatId, text: t('submit.datetime_invalid', 'en'), parse_mode: 'Markdown' });
+          await api.sendMessage({ chat_id: chatId, text: t('submit.datetime_invalid', 'en'), parse_mode: 'Markdown', reply_markup: admCancelKb });
           return;
         }
       }
@@ -2961,10 +2966,10 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       const fieldName = fieldMap[fieldCode] || 'title';
       await setSession(userId, REP_STATES.EDIT_INPUT, { event_id: eventId, field: fieldName });
       const hint = fieldName === 'date'
-        ? '\n_(Format: `DD/MM/YYYY HH:MM`, Addis Ababa time)_'
+        ? '\n_(Format: DD/MM/YYYY HH:MM, Addis Ababa time)_'
         : (fieldName === 'link'
-          ? '\n_(Send an http/https URL, or `none` to remove)_'
-          : (fieldName === 'deadline' ? '\n_(Send `DD/MM/YYYY HH:MM`, or `none` to remove)_' : ''));
+          ? '\n_(Send an http/https URL, or "none" to remove)_'
+          : (fieldName === 'deadline' ? '\n_(Send DD/MM/YYYY HH:MM, or "none" to remove)_' : ''));
       await safeEditQueryMessage(
         query,
         t('rep.edit_input_prompt', 'en', { fieldName }) + hint,
@@ -3312,8 +3317,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       });
 
       const hint = fieldName === 'link'
-        ? '\n_(Send an http/https URL, or `none` to remove)_'
-        : (fieldName === 'deadline' ? '\n_(Send `DD/MM/YYYY HH:MM`, or `none` to remove)_' : '');
+        ? '\n_(Send an http/https URL, or "none" to remove)_'
+        : (fieldName === 'deadline' ? '\n_(Send DD/MM/YYYY HH:MM, or "none" to remove)_' : '');
       await api.sendMessage({
         chat_id: chatId,
         text: t('admin.edit_input_prompt', 'en', { fieldName }) + hint,
