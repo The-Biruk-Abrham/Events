@@ -2180,11 +2180,16 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       if (!session) {
         return await failStaleSub();
       }
+      let claimed = false;
       if (session.state === SUBMISSION_STATES.SUBMITTING) {
-        await ack(t('submit.already_submitting', 'en'), true);
-        return;
-      }
-      if (session.state !== SUBMISSION_STATES.CONFIRM) {
+        const ageSec = nowSec() - (session.updatedAt || 0);
+        if (ageSec <= 15) {
+          await ack(t('submit.already_submitting', 'en'), true);
+          return;
+        }
+        // Previous attempt stalled (>15s); atomically reclaim and retry
+        claimed = await transitionSession(userId, SUBMISSION_STATES.SUBMITTING, SUBMISSION_STATES.SUBMITTING, draft);
+      } else if (session.state !== SUBMISSION_STATES.CONFIRM) {
         return await failStaleSub();
       }
 
@@ -2197,7 +2202,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         return;
       }
 
-      const claimed = await transitionSession(userId, SUBMISSION_STATES.CONFIRM, SUBMISSION_STATES.SUBMITTING, draft);
+      if (!claimed) {
+        claimed = await transitionSession(userId, SUBMISSION_STATES.CONFIRM, SUBMISSION_STATES.SUBMITTING, draft);
+      }
       if (!claimed) {
         await ack(t('submit.already_submitting', 'en'), true);
         return;
@@ -2246,13 +2253,14 @@ export async function handleCallbackQueryUpdate(query, ctx) {
               event: created,
               channelId: CHANNEL_ID,
             });
-            if (broadcastRes?.channelMessageId) {
-              await setChannelMessageIds(userId, created.id, broadcastRes.channelMessageId, broadcastRes.channelExtraMessageId);
-            }
           } catch (bErr) {
             broadcastError = bErr;
             console.error('[router] Direct publish broadcast error:', bErr);
           }
+        }
+
+        if (!broadcastError && broadcastRes?.channelMessageId) {
+          await finalizeBroadcastRetry(userId, created.id, broadcastRes.channelMessageId, broadcastRes.channelExtraMessageId);
         }
 
         if (broadcastError) {
