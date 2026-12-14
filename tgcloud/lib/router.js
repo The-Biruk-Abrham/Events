@@ -44,6 +44,10 @@ import {
   buildOwnerClubPickerKeyboard,
   buildOwnerOfficersListKeyboard,
   buildOwnerAdminsListKeyboard,
+  buildOwnerPanelKeyboard,
+  buildOwnerCancelKeyboard,
+  buildOwnerDoneKeyboard,
+  buildOwnerSeedConfirmKeyboard,
   buildClubGenreKeyboard,
   buildRetryBroadcastKeyboard,
 } from './keyboards.js';
@@ -481,6 +485,36 @@ async function advanceAfterContentStep(userId, updatedDraft, { isAlbum = false, 
   }
 }
 
+async function buildAdminsSummaryText() {
+  const activeAdmins = await getActiveAdmins();
+  const lines = [
+    t('owner.all_admins_title', 'en'),
+    `• 👑 Owner: \`${OWNER_ID}\``,
+  ];
+  if (activeAdmins.length === 0) {
+    lines.push('\n_No additional moderators registered._');
+  } else {
+    for (const adm of activeAdmins) {
+      const nameStr = adm.name ? ` (${safeEscape(adm.name)})` : '';
+      lines.push(`• 🛡️ \`${adm.telegramId}\`${nameStr} — _${safeEscape(adm.permissionLevel || 'moderator')}_`);
+    }
+  }
+  return lines.join('\n');
+}
+
+async function buildOfficersSummaryText() {
+  const clubsList = await getClubs();
+  const lines = [t('owner.all_officers_title', 'en'), '────────────────────────────'];
+  for (const c of clubsList) {
+    const officers = await getOfficersForClub(c.id);
+    const offStr = officers.length > 0 ? officers.map((o) => `\`${o}\``).join(', ') : '_None_';
+    const icon = c.categoryType === 'office' ? '🏢' : '🏛️';
+    lines.push(`${icon} *${safeEscape(c.name)}* (ID: \`${c.id}\`)`);
+    lines.push(`   Officers (${officers.length}): ${offStr}`);
+  }
+  return lines.join('\n');
+}
+
 // ---------------------------------------------------------------------------
 // MESSAGE UPDATE ROUTER
 // ---------------------------------------------------------------------------
@@ -850,6 +884,24 @@ export async function handleMessageUpdate(message, ctx) {
   }
 
   // 10. Owner Direct Commands
+  if (text === '/owner') {
+    if (!isConfigured(OWNER_ID)) {
+      await api.sendMessage({ chat_id: chatId, text: t('config.owner_not_configured', 'en') });
+      return;
+    }
+    if (!isOwner(userId)) {
+      await api.sendMessage({ chat_id: chatId, text: t('common.access_denied', 'en') });
+      return;
+    }
+    await api.sendMessage({
+      chat_id: chatId,
+      text: t('owner.panel_title', 'en'),
+      parse_mode: 'Markdown',
+      reply_markup: buildOwnerPanelKeyboard(),
+    });
+    return;
+  }
+
   if (text === '/add_admin') {
     if (!isConfigured(OWNER_ID)) {
       await api.sendMessage({ chat_id: chatId, text: t('config.owner_not_configured', 'en') });
@@ -860,7 +912,12 @@ export async function handleMessageUpdate(message, ctx) {
       return;
     }
     await setSession(userId, OWNER_STATES.ADD_ADMIN_INPUT, {});
-    await api.sendMessage({ chat_id: chatId, text: t('owner.add_admin_prompt', 'en'), parse_mode: 'Markdown' });
+    await api.sendMessage({
+      chat_id: chatId,
+      text: t('owner.add_admin_prompt', 'en'),
+      parse_mode: 'Markdown',
+      reply_markup: buildOwnerCancelKeyboard(),
+    });
     return;
   }
 
@@ -898,20 +955,8 @@ export async function handleMessageUpdate(message, ctx) {
       await api.sendMessage({ chat_id: chatId, text: t('common.access_denied', 'en') });
       return;
     }
-    const activeAdmins = await getActiveAdmins();
-    const lines = [
-      t('owner.all_admins_title', 'en'),
-      `• 👑 Owner: \`${OWNER_ID}\``,
-    ];
-    if (activeAdmins.length === 0) {
-      lines.push('\n_No additional moderators registered._');
-    } else {
-      for (const adm of activeAdmins) {
-        const nameStr = adm.name ? ` (${safeEscape(adm.name)})` : '';
-        lines.push(`• 🛡️ \`${adm.telegramId}\`${nameStr} — _${safeEscape(adm.permissionLevel || 'moderator')}_`);
-      }
-    }
-    await api.sendMessage({ chat_id: chatId, text: lines.join('\n'), parse_mode: 'Markdown' });
+    const summaryText = await buildAdminsSummaryText();
+    await api.sendMessage({ chat_id: chatId, text: summaryText, parse_mode: 'Markdown' });
     return;
   }
 
@@ -977,6 +1022,7 @@ export async function handleMessageUpdate(message, ctx) {
       chat_id: chatId,
       text: t('owner.register_club_step1', 'en'),
       parse_mode: 'Markdown',
+      reply_markup: buildOwnerCancelKeyboard(),
     });
     return;
   }
@@ -990,17 +1036,10 @@ export async function handleMessageUpdate(message, ctx) {
       await api.sendMessage({ chat_id: chatId, text: t('common.access_denied', 'en') });
       return;
     }
-    const clubsList = await getClubs();
-    const lines = [t('owner.all_officers_title', 'en'), '────────────────────────────'];
-    for (const c of clubsList) {
-      const officers = await getOfficersForClub(c.id);
-      const offStr = officers.length > 0 ? officers.map((o) => `\`${o}\``).join(', ') : '_None_';
-      lines.push(`🏛️ *${safeEscape(c.name)}* (ID: \`${c.id}\`)`);
-      lines.push(`   Officers (${officers.length}): ${offStr}`);
-    }
+    const summaryText = await buildOfficersSummaryText();
     await api.sendMessage({
       chat_id: chatId,
-      text: lines.join('\n'),
+      text: summaryText,
       parse_mode: 'Markdown',
     });
     return;
@@ -1067,7 +1106,7 @@ export async function handleMessageUpdate(message, ctx) {
           count: officers.length,
           officersList: officersListStr,
         });
-        await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown' });
+        await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown', reply_markup: buildOwnerDoneKeyboard() });
       } catch (err) {
         await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
       }
@@ -1091,7 +1130,7 @@ export async function handleMessageUpdate(message, ctx) {
           count: officers.length,
           officersList: officersListStr,
         });
-        await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown' });
+        await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown', reply_markup: buildOwnerDoneKeyboard() });
       } catch (err) {
         await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
       }
@@ -1115,7 +1154,7 @@ export async function handleMessageUpdate(message, ctx) {
           adminDisplay: safeEscape(targetName || String(targetId)),
           count: activeAdmins.length,
         });
-        await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown' });
+        await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown', reply_markup: buildOwnerDoneKeyboard() });
       } catch (err) {
         await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
       }
@@ -1137,7 +1176,7 @@ export async function handleMessageUpdate(message, ctx) {
           adminId: targetId,
           count: activeAdmins.length,
         });
-        await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown' });
+        await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown', reply_markup: buildOwnerDoneKeyboard() });
       } catch (err) {
         await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
       }
@@ -1175,7 +1214,7 @@ export async function handleMessageUpdate(message, ctx) {
           genre: safeEscape(created.categoryType),
           clubId: created.id,
         });
-        await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown' });
+        await api.sendMessage({ chat_id: chatId, text: reply, parse_mode: 'Markdown', reply_markup: buildOwnerDoneKeyboard() });
       } catch (err) {
         await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
       }
@@ -2854,11 +2893,17 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       return;
     }
 
+    if (data === 'own:panel') {
+      await ack();
+      await clearSession(userId);
+      await safeEditQueryMessage(query, t('owner.panel_title', 'en'), buildOwnerPanelKeyboard());
+      return;
+    }
+
     if (data === 'own:x') {
       await ack();
       await clearSession(userId);
-      const kb = buildStartKeyboard({ isOwner: true, isOfficer: true });
-      await safeEditQueryMessage(query, t('common.cancelled', 'en'), kb);
+      await safeEditQueryMessage(query, t('common.cancelled', 'en'), buildOwnerDoneKeyboard());
       return;
     }
 
@@ -2866,7 +2911,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       await ack();
       const clubsList = await getClubs();
       if (clubsList.length === 0) {
-        await safeEditQueryMessage(query, t('owner.no_clubs', 'en'));
+        await safeEditQueryMessage(query, t('owner.no_clubs', 'en'), buildOwnerDoneKeyboard());
         return;
       }
       const kb = buildOwnerClubPickerKeyboard(clubsList, 'add');
@@ -2878,7 +2923,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       await ack();
       const clubsList = await getClubs();
       if (clubsList.length === 0) {
-        await safeEditQueryMessage(query, t('owner.no_clubs', 'en'));
+        await safeEditQueryMessage(query, t('owner.no_clubs', 'en'), buildOwnerDoneKeyboard());
         return;
       }
       const kb = buildOwnerClubPickerKeyboard(clubsList, 'rm');
@@ -2889,7 +2934,13 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     if (data === 'own:cre_clb') {
       await ack();
       await setSession(userId, OWNER_STATES.CREATE_CLUB_NAME, {});
-      await safeEditQueryMessage(query, t('owner.register_club_step1', 'en'));
+      await safeEditQueryMessage(query, t('owner.register_club_step1', 'en'), buildOwnerCancelKeyboard());
+      return;
+    }
+
+    if (data === 'own:seed_ask') {
+      await ack();
+      await safeEditQueryMessage(query, t('owner.seed_confirm_prompt', 'en'), buildOwnerSeedConfirmKeyboard());
       return;
     }
 
@@ -2897,14 +2948,50 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       await ack();
       const logs = await runSeed(userId);
       const logText = logs.length > 0 ? logs.join('\n') : 'All sample categories, organizers, and events already exist.';
-      await safeEditQueryMessage(query, `🌱 *Sample Data Seeded:*\n\n\`\`\`\n${logText}\n\`\`\``);
+      await safeEditQueryMessage(query, `🌱 *Sample Data Seeded:*\n\n\`\`\`\n${logText}\n\`\`\``, buildOwnerDoneKeyboard());
+      return;
+    }
+
+    if (data === 'own:officers') {
+      await ack();
+      const summaryText = await buildOfficersSummaryText();
+      await safeEditQueryMessage(query, summaryText, buildOwnerDoneKeyboard());
+      return;
+    }
+
+    if (data === 'own:admins') {
+      await ack();
+      const summaryText = await buildAdminsSummaryText();
+      await safeEditQueryMessage(query, summaryText, buildOwnerDoneKeyboard());
+      return;
+    }
+
+    if (data === 'own:pending') {
+      await ack();
+      const pendingEvents = await getEvents({ status: 'pending' });
+      if (pendingEvents.length === 0) {
+        await safeEditQueryMessage(query, '✅ No events currently pending approval.', buildOwnerDoneKeyboard());
+        return;
+      }
+      await safeEditQueryMessage(query, `📋 *Pending Approvals (${pendingEvents.length} events):*`, buildOwnerDoneKeyboard());
+      for (const ev of pendingEvents) {
+        const card = formatSingleEvent(ev);
+        const kb = buildAdminApprovalKeyboard(ev.id);
+        await api.sendMessage({
+          chat_id: query.message.chat.id,
+          text: card,
+          parse_mode: 'HTML',
+          link_preview_options: { is_disabled: true },
+          reply_markup: kb,
+        });
+      }
       return;
     }
 
     if (data === 'own:add_mod') {
       await ack();
       await setSession(userId, OWNER_STATES.ADD_ADMIN_INPUT, {});
-      await safeEditQueryMessage(query, t('owner.add_admin_prompt', 'en'));
+      await safeEditQueryMessage(query, t('owner.add_admin_prompt', 'en'), buildOwnerCancelKeyboard());
       return;
     }
 
@@ -2912,7 +2999,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       await ack();
       const activeAdmins = await getActiveAdmins();
       if (activeAdmins.length === 0) {
-        await safeEditQueryMessage(query, t('owner.no_admins', 'en'));
+        await safeEditQueryMessage(query, t('owner.no_admins', 'en'), buildOwnerDoneKeyboard());
         return;
       }
       await setSession(userId, OWNER_STATES.RM_ADMIN_INPUT, {});
@@ -2933,9 +3020,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
           adminId: targetId,
           count: activeAdmins.length,
         });
-        await safeEditQueryMessage(query, reply);
+        await safeEditQueryMessage(query, reply, buildOwnerDoneKeyboard());
       } catch (err) {
-        await safeEditQueryMessage(query, formatUserError(err));
+        await safeEditQueryMessage(query, formatUserError(err), buildOwnerDoneKeyboard());
       }
       return;
     }
@@ -2946,7 +3033,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       const club = await getClubById(clubId);
       await setSession(userId, OWNER_STATES.ADD_OFFICER_INPUT, { club_id: clubId });
       const prompt = t('owner.add_admin_step2', 'en', { clubName: safeEscape(club?.name || `Club #${clubId}`) });
-      await safeEditQueryMessage(query, prompt);
+      await safeEditQueryMessage(query, prompt, buildOwnerCancelKeyboard());
       return;
     }
 
@@ -2956,7 +3043,11 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       const club = await getClubById(clubId);
       const officers = await getOfficersForClub(clubId);
       if (officers.length === 0) {
-        await safeEditQueryMessage(query, t('owner.remove_admin_no_officers', 'en', { clubName: safeEscape(club?.name || `Club #${clubId}`) }));
+        await safeEditQueryMessage(
+          query,
+          t('owner.remove_admin_no_officers', 'en', { clubName: safeEscape(club?.name || `Club #${clubId}`) }),
+          buildOwnerDoneKeyboard()
+        );
         return;
       }
       await setSession(userId, OWNER_STATES.RM_OFFICER_INPUT, { club_id: clubId });
@@ -2985,9 +3076,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
           count: officers.length,
           officersList: officersListStr,
         });
-        await safeEditQueryMessage(query, reply);
+        await safeEditQueryMessage(query, reply, buildOwnerDoneKeyboard());
       } catch (err) {
-        await safeEditQueryMessage(query, formatUserError(err));
+        await safeEditQueryMessage(query, formatUserError(err), buildOwnerDoneKeyboard());
       }
       return;
     }
@@ -2998,7 +3089,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       const session = await getSession(userId);
       const clubName = session?.data?.name;
       if (!clubName) {
-        await safeEditQueryMessage(query, '⚠️ Session expired. Please start again with /add_club.');
+        await safeEditQueryMessage(query, '⚠️ Session expired. Please start again with /add_club.', buildOwnerDoneKeyboard());
         await clearSession(userId);
         return;
       }
@@ -3012,9 +3103,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
             genre: safeEscape(created.categoryType),
             clubId: created.id,
           });
-          await safeEditQueryMessage(query, reply);
+          await safeEditQueryMessage(query, reply, buildOwnerDoneKeyboard());
         } catch (err) {
-          await safeEditQueryMessage(query, formatUserError(err));
+          await safeEditQueryMessage(query, formatUserError(err), buildOwnerDoneKeyboard());
         }
         return;
       }
@@ -3033,7 +3124,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       const clubName = session?.data?.name;
       const orgType = session?.data?.orgType || 'club';
       if (!clubName) {
-        await safeEditQueryMessage(query, '⚠️ Session expired. Please start again with /add_club.');
+        await safeEditQueryMessage(query, '⚠️ Session expired. Please start again with /add_club.', buildOwnerDoneKeyboard());
         await clearSession(userId);
         return;
       }
@@ -3048,9 +3139,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
           genre: safeEscape(created.categoryType),
           clubId: created.id,
         });
-        await safeEditQueryMessage(query, reply);
+        await safeEditQueryMessage(query, reply, buildOwnerDoneKeyboard());
       } catch (err) {
-        await safeEditQueryMessage(query, formatUserError(err));
+        await safeEditQueryMessage(query, formatUserError(err), buildOwnerDoneKeyboard());
       }
       return;
     }

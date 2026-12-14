@@ -35,16 +35,7 @@ export function buildStartKeyboard({ isOwner = false, isOfficer = false, lang = 
 
   if (isOwner) {
     keyboard.push([
-      { text: t('btn.add_club_admin', lang), callback_data: 'own:add_adm' },
-      { text: t('btn.remove_club_admin', lang), callback_data: 'own:rm_adm' },
-    ]);
-    keyboard.push([
-      { text: t('btn.add_admin', lang), callback_data: 'own:add_mod' },
-      { text: t('btn.remove_admin', lang), callback_data: 'own:rm_mod' },
-    ]);
-    keyboard.push([
-      { text: t('btn.register_club', lang), callback_data: 'own:cre_clb' },
-      { text: t('btn.seed_data', lang), callback_data: 'own:seed' },
+      { text: t('btn.owner_panel', lang), callback_data: 'own:panel' },
     ]);
   }
 
@@ -365,8 +356,9 @@ export function buildOwnerClubPickerKeyboard(clubs, action = 'add', lang = 'en')
   for (const club of clubs) {
     const count = club.officersCount || 0;
     const countLabel = action === 'add' ? '' : ` (${count} reps)`;
+    const icon = club.categoryType === 'office' ? '🏢' : '🏛️';
     keyboard.push([
-      { text: `🏛️ ${club.name}${countLabel}`, callback_data: `${prefix}:${club.id}` },
+      { text: `${icon} ${club.name}${countLabel}`, callback_data: `${prefix}:${club.id}` },
     ]);
   }
 
@@ -408,6 +400,73 @@ export function buildOwnerAdminsListKeyboard(adminsList, lang = 'en') {
     { text: t('common.cancel', lang), callback_data: 'own:x' },
   ]);
   return { inline_keyboard: keyboard };
+}
+
+/**
+ * Builds the dedicated Owner Control Panel keyboard.
+ */
+export function buildOwnerPanelKeyboard(lang = 'en') {
+  return {
+    inline_keyboard: [
+      [
+        { text: t('btn.add_club_admin', lang), callback_data: 'own:add_adm' },
+        { text: t('btn.remove_club_admin', lang), callback_data: 'own:rm_adm' },
+      ],
+      [
+        { text: t('btn.add_admin', lang), callback_data: 'own:add_mod' },
+        { text: t('btn.remove_admin', lang), callback_data: 'own:rm_mod' },
+      ],
+      [
+        { text: t('btn.register_club', lang), callback_data: 'own:cre_clb' },
+        { text: t('btn.view_pending', lang), callback_data: 'own:pending' },
+      ],
+      [
+        { text: t('btn.view_officers', lang), callback_data: 'own:officers' },
+        { text: t('btn.view_admins', lang), callback_data: 'own:admins' },
+      ],
+      [
+        { text: t('btn.seed_data', lang), callback_data: 'own:seed_ask' },
+      ],
+      [
+        { text: t('common.main_menu', lang), callback_data: 'btn:main_menu' },
+      ],
+    ],
+  };
+}
+
+/**
+ * Builds Cancel button keyboard for Owner input prompts.
+ */
+export function buildOwnerCancelKeyboard(lang = 'en') {
+  return {
+    inline_keyboard: [[{ text: t('common.cancel', lang), callback_data: 'own:x' }]],
+  };
+}
+
+/**
+ * Builds navigation keyboard after completing an Owner action or hitting an empty state.
+ */
+export function buildOwnerDoneKeyboard(lang = 'en') {
+  return {
+    inline_keyboard: [
+      [
+        { text: t('btn.back_owner_panel', lang), callback_data: 'own:panel' },
+        { text: t('common.main_menu', lang), callback_data: 'btn:main_menu' },
+      ],
+    ],
+  };
+}
+
+/**
+ * Builds confirmation keyboard before seeding sample data.
+ */
+export function buildOwnerSeedConfirmKeyboard(lang = 'en') {
+  return {
+    inline_keyboard: [
+      [{ text: t('owner.seed_confirm_btn', lang), callback_data: 'own:seed' }],
+      [{ text: t('common.cancel', lang), callback_data: 'own:panel' }],
+    ],
+  };
 }
 
 /**

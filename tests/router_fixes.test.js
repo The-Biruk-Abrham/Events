@@ -548,4 +548,47 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     assert.equal(afterRm.data.link_url, null);
     assert.equal(afterRm.data.link_kind, null);
   });
+
+  it('9. Owner UI uses dedicated Owner Panel, Cancel buttons, Done navigation, seed confirmation, and office icons', async () => {
+    state.tables.clubs.push({ id: 2, name: 'Registrar Office', categoryType: 'office', verified: true });
+
+    // /start for owner shows single Owner Panel button instead of 6 raw owner buttons
+    await handleMessageUpdate({ chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID }, text: '/start' }, {});
+    const startMsg = state.apiCalls.find((c) => c.method === 'sendMessage' && c.params.chat_id === OWNER_ID);
+    const startCallbacks = startMsg.params.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(startCallbacks.includes('own:panel'));
+    assert.ok(!startCallbacks.includes('own:seed'));
+
+    // own:panel opens Owner Control Panel with View Officers, View Admins, Pending, and Seed Ask
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(OWNER_ID, 'own:panel'), {});
+    const panelEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
+    const panelCallbacks = panelEdit.params.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(panelCallbacks.includes('own:officers'));
+    assert.ok(panelCallbacks.includes('own:admins'));
+    assert.ok(panelCallbacks.includes('own:pending'));
+    assert.ok(panelCallbacks.includes('own:seed_ask'));
+
+    // own:cre_clb and own:add_mod include own:x Cancel button
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(OWNER_ID, 'own:cre_clb'), {});
+    const creEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
+    assert.equal(creEdit.params.reply_markup.inline_keyboard[0][0].callback_data, 'own:x');
+
+    // own:add_adm distinguishes office (🏢) vs club (🏛️)
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(OWNER_ID, 'own:add_adm'), {});
+    const pickerEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
+    const pickerTexts = pickerEdit.params.reply_markup.inline_keyboard.flat().map((b) => b.text);
+    assert.ok(pickerTexts.some((txt) => txt.startsWith('🏢 Registrar Office')));
+    assert.ok(pickerTexts.some((txt) => txt.startsWith('🏛️ Allowed Club')));
+
+    // own:seed_ask prompts confirmation before seeding
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(OWNER_ID, 'own:seed_ask'), {});
+    const seedAskEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
+    const seedAskCbs = seedAskEdit.params.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(seedAskCbs.includes('own:seed'));
+    assert.ok(seedAskCbs.includes('own:panel'));
+  });
 });

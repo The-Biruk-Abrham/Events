@@ -26,6 +26,7 @@ export const ADMIN_ONLY_COMMANDS = [
 ];
 
 export const OWNER_ONLY_COMMANDS = [
+  { command: 'owner', description: 'Open the Owner Control Panel' },
   { command: 'add_club', description: 'Register a new organizer (club or office)' },
   { command: 'add_club_admin', description: 'Add a verified organizer representative' },
   { command: 'remove_club_admin', description: 'Remove an organizer representative' },

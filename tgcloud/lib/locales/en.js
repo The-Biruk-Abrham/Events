@@ -82,6 +82,11 @@ export default {
   'btn.add_admin': '🛡️ Add Moderator',
   'btn.remove_admin': '🗑️ Remove Moderator',
   'btn.seed_data': '🌱 Seed Sample Data',
+  'btn.owner_panel': '⚙️ Owner Panel',
+  'btn.view_officers': '👥 View Representatives',
+  'btn.view_admins': '🛡️ View Moderators',
+  'btn.view_pending': '⏳ Pending Queue',
+  'btn.back_owner_panel': '⚙️ Owner Panel',
 
   // Browsing Events (HTML)
   'events.today_empty': ({ dateLabel }) =>
@@ -421,6 +426,9 @@ export default {
     `👤 *Removed ID:* \`${adminId}\`\n` +
     `👥 *Remaining Active Moderators:* ${count}`,
   'owner.all_admins_title': '🛡️ *Active Admin Group Moderators:*',
+  'owner.panel_title': '⚙️ *Owner Control Panel*\n\nManage organizers, representatives, moderators, and test data:',
+  'owner.seed_confirm_prompt': '⚠️ *Seed Sample Data?*\n\nThis will insert sample categories, organizers, and approved sample events into the live database.\n\nProceed?',
+  'owner.seed_confirm_btn': '✅ Yes, Seed Sample Data',
 
   // Date & Time Picker
   'dp.today_btn': ({ date }) => `Today (${date})`,
