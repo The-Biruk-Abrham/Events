@@ -245,6 +245,37 @@ export function buildOrgTypeKeyboard(lang = 'en') {
   };
 }
 
+export const PRESET_LOCATIONS = [
+  'Old Graduation Hall (OGH)',
+  'Blue Carpet (Block 50)',
+  'Red Carpet',
+  'Auditorium (New Graduation Hall)',
+  'LT 47',
+  'LT 48',
+  'Amphitheatre',
+];
+
+/**
+ * Builds campus venue preset keyboard with an "Other" manual-entry option.
+ */
+export function buildLocationPickerKeyboard(lang = 'en') {
+  return {
+    inline_keyboard: [
+      [{ text: `🏛️ ${PRESET_LOCATIONS[0]}`, callback_data: 'sub:loc:0' }],
+      [{ text: `🟦 ${PRESET_LOCATIONS[1]}`, callback_data: 'sub:loc:1' }],
+      [{ text: `🟥 ${PRESET_LOCATIONS[2]}`, callback_data: 'sub:loc:2' }],
+      [{ text: `🎓 ${PRESET_LOCATIONS[3]}`, callback_data: 'sub:loc:3' }],
+      [
+        { text: `🏫 ${PRESET_LOCATIONS[4]}`, callback_data: 'sub:loc:4' },
+        { text: `🏫 ${PRESET_LOCATIONS[5]}`, callback_data: 'sub:loc:5' },
+      ],
+      [{ text: `🎭 ${PRESET_LOCATIONS[6]}`, callback_data: 'sub:loc:6' }],
+      [{ text: t('submit.location_other_btn', lang), callback_data: 'sub:loc:other' }],
+      [{ text: t('common.cancel', lang), callback_data: 'sub:x' }],
+    ],
+  };
+}
+
 export function buildOpportunityCategoryKeyboard(categories, lang = 'en') {
   const keyboard = [
     [{ text: t('events.all_categories', lang), callback_data: 'opp:cat:all' }],

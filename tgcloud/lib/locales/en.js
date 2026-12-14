@@ -208,9 +208,13 @@ export default {
     '❌ *Invalid format.* Please enter date and time exactly as `DD/MM/YYYY HH:MM` (24-hour clock):\n' +
     '_Example: 15/09/2026 14:30_',
   'submit.step_location_prompt':
-    '📍 *Step 5 of 5: Event Venue / Location*\n' +
-    'Enter event venue or location description:\n' +
-    '_Example: Auditorium Hall B / Stadium / ICT 508_',
+    '📍 *Step: Event Venue / Location*\n' +
+    'Tap a campus venue below, or choose *Other* to type it manually:',
+  'submit.step_location_manual':
+    '📍 *Enter Event Venue / Location*\n' +
+    'Type the venue or hall name:\n' +
+    '_Example: Block 52 Room 101 / Stadium_',
+  'submit.location_other_btn': '✏️ Other (Type manually)',
   'submit.location_required': 'Please enter a valid venue / location:',
   'submit.preview_header': '🔍 *SUBMISSION PREVIEW*\n────────────────────────────',
   'submit.preview_direct_note': '\n⚡ *This will be published immediately to the channel (you are an admin/owner).*',

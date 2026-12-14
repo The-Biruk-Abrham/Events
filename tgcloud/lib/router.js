@@ -38,6 +38,8 @@ import {
   buildWhereKeyboard,
   buildLinkKindKeyboard,
   buildYesSkipKeyboard,
+  buildLocationPickerKeyboard,
+  PRESET_LOCATIONS,
   buildOrgTypeKeyboard,
   buildOpportunityCategoryKeyboard,
   buildAdminApprovalKeyboard,
@@ -313,10 +315,36 @@ async function handleFinalizedDateTime(userId, res, originalDraft, { editQuery =
       ? `${t('dp.confirmed_end', 'en', { confirm: safeEscape(formatPickerConfirmation(res.draft.end_datetime)) })}\n\n`
       : '';
     const fullText = `${confirmPrefix}${locPrompt}`;
+    const locKb = buildLocationPickerKeyboard();
     if (editQuery) {
-      await safeEditQueryMessage(editQuery, fullText);
+      await safeEditQueryMessage(editQuery, fullText, locKb);
     } else if (chatId) {
-      await api.sendMessage({ chat_id: chatId, text: fullText, parse_mode: 'Markdown' });
+      await api.sendMessage({ chat_id: chatId, text: fullText, parse_mode: 'Markdown', reply_markup: locKb });
+    }
+  }
+}
+
+async function advanceAfterLocationStep(userId, res, { editQuery = null, chatId = null } = {}) {
+  await setSession(userId, res.nextState, res.draft);
+  if (res.nextState === SUBMISSION_STATES.CONFIRM) {
+    await showSubmissionPreview(res.draft, { editQuery, chatId });
+  } else if (res.nextState === SUBMISSION_STATES.LINK_URL) {
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, t('link.prompt', 'en'));
+    } else {
+      await api.sendMessage({ chat_id: chatId, text: t('link.prompt', 'en'), parse_mode: 'Markdown' });
+    }
+  } else if (res.nextState === SUBMISSION_STATES.NEEDS_REG) {
+    const regKb = buildYesSkipKeyboard(t('reg.yes', 'en'), 'sub:reg:yes', t('reg.no', 'en'), 'sub:reg:no');
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, t('reg.prompt', 'en'), regKb);
+    } else {
+      await api.sendMessage({
+        chat_id: chatId,
+        text: t('reg.prompt', 'en'),
+        parse_mode: 'Markdown',
+        reply_markup: regKb,
+      });
     }
   }
 }
@@ -1681,6 +1709,7 @@ export async function handleMessageUpdate(message, ctx) {
           chat_id: chatId,
           text: t('submit.step_location_prompt', 'en'),
           parse_mode: 'Markdown',
+          reply_markup: buildLocationPickerKeyboard(),
         });
       }
       return;
@@ -1692,19 +1721,7 @@ export async function handleMessageUpdate(message, ctx) {
         await api.sendMessage({ chat_id: chatId, text: res.error });
         return;
       }
-      await setSession(userId, res.nextState, res.draft);
-      if (res.nextState === SUBMISSION_STATES.CONFIRM) {
-        await showSubmissionPreview(res.draft, { chatId });
-      } else if (res.nextState === SUBMISSION_STATES.LINK_URL) {
-        await api.sendMessage({ chat_id: chatId, text: t('link.prompt', 'en'), parse_mode: 'Markdown' });
-      } else if (res.nextState === SUBMISSION_STATES.NEEDS_REG) {
-        await api.sendMessage({
-          chat_id: chatId,
-          text: t('reg.prompt', 'en'),
-          parse_mode: 'Markdown',
-          reply_markup: buildYesSkipKeyboard(t('reg.yes', 'en'), 'sub:reg:yes', t('reg.no', 'en'), 'sub:reg:no'),
-        });
-      }
+      await advanceAfterLocationStep(userId, res, { chatId });
       return;
     }
 
@@ -2529,10 +2546,34 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       const res = applyWhereChoice(draft, choice);
       await setSession(userId, res.nextState, res.draft);
       if (res.nextState === SUBMISSION_STATES.LOCATION) {
-        await safeEditQueryMessage(query, t('submit.step_location_prompt', 'en'));
+        await safeEditQueryMessage(query, t('submit.step_location_prompt', 'en'), buildLocationPickerKeyboard());
       } else {
         await safeEditQueryMessage(query, t('link.prompt', 'en'));
       }
+      return;
+    }
+
+    if (data.startsWith('sub:loc:')) {
+      if (!session || session.state !== SUBMISSION_STATES.LOCATION) {
+        return await failStaleSub();
+      }
+      await ack();
+      const choice = data.split(':')[2];
+      if (choice === 'other') {
+        await safeEditQueryMessage(
+          query,
+          t('submit.step_location_manual', 'en'),
+          { inline_keyboard: [[{ text: t('common.cancel', 'en'), callback_data: 'sub:x' }]] }
+        );
+        return;
+      }
+      const idx = parseInt(choice, 10);
+      const preset = PRESET_LOCATIONS[idx];
+      if (!preset) {
+        return await failStaleSub();
+      }
+      const res = processLocationInput(draft, preset);
+      await advanceAfterLocationStep(userId, res, { editQuery: query });
       return;
     }
 
@@ -2694,8 +2735,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         rows.push([{ text: t('link.back_preview_btn', 'en'), callback_data: 'sub:el:back' }]);
         await safeEditQueryMessage(query, t('link.edit_prompt', 'en'), { inline_keyboard: rows });
       } else if (field === 'loc') {
-        await setSession(userId, SUBMISSION_STATES.EDIT_FIELD, updatedDraft);
-        await safeEditQueryMessage(query, t('submit.step_location_prompt', 'en'));
+        await setSession(userId, SUBMISSION_STATES.LOCATION, updatedDraft);
+        await safeEditQueryMessage(query, t('submit.step_location_prompt', 'en'), buildLocationPickerKeyboard());
       }
       return;
     }

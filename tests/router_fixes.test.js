@@ -781,4 +781,42 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     assert.ok(admErrMsg);
     assert.equal(admErrMsg.params.reply_markup.inline_keyboard[0][0].callback_data, 'adm:ef:x:2');
   });
+
+  it('13. Location step offers 7 campus venue presets plus Other manual entry', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    state.tables.sessions.push({
+      userId: 5001,
+      state: SUBMISSION_STATES.WHERE,
+      data: { program_type: 'event', title: 'Venue Test', club: 1, category: 1, start_datetime: now + 3600 },
+      updatedAt: now,
+    });
+
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:wh:phys'), {});
+    const locEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
+    const buttons = locEdit.params.reply_markup.inline_keyboard.flat();
+    assert.ok(buttons.some((b) => b.text.includes('Old Graduation Hall (OGH)') && b.callback_data === 'sub:loc:0'));
+    assert.ok(buttons.some((b) => b.text.includes('Blue Carpet (Block 50)') && b.callback_data === 'sub:loc:1'));
+    assert.ok(buttons.some((b) => b.text.includes('Red Carpet') && b.callback_data === 'sub:loc:2'));
+    assert.ok(buttons.some((b) => b.text.includes('Auditorium (New Graduation Hall)') && b.callback_data === 'sub:loc:3'));
+    assert.ok(buttons.some((b) => b.text.includes('LT 47') && b.callback_data === 'sub:loc:4'));
+    assert.ok(buttons.some((b) => b.text.includes('LT 48') && b.callback_data === 'sub:loc:5'));
+    assert.ok(buttons.some((b) => b.text.includes('Amphitheatre') && b.callback_data === 'sub:loc:6'));
+    assert.ok(buttons.some((b) => b.callback_data === 'sub:loc:other'));
+    assert.ok(buttons.every((b) => Buffer.byteLength(b.callback_data, 'utf8') < 64));
+
+    // Selecting a preset sets location and advances to NEEDS_REG
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:loc:3'), {});
+    const afterPreset = state.tables.sessions.find((s) => s.userId === 5001);
+    assert.equal(afterPreset.state, SUBMISSION_STATES.NEEDS_REG);
+    assert.equal(afterPreset.data.location, 'Auditorium (New Graduation Hall)');
+
+    // Selecting Other allows typing custom location
+    state.tables.sessions.find((s) => s.userId === 5001).state = SUBMISSION_STATES.LOCATION;
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:loc:other'), {});
+    await handleMessageUpdate({ chat: { id: 5001, type: 'private' }, from: { id: 5001 }, text: 'Block 52 Room 101' }, {});
+    const afterManual = state.tables.sessions.find((s) => s.userId === 5001);
+    assert.equal(afterManual.state, SUBMISSION_STATES.NEEDS_REG);
+    assert.equal(afterManual.data.location, 'Block 52 Room 101');
+  });
 });
