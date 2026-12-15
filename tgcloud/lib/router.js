@@ -167,6 +167,14 @@ function formatUserError(err, fallbackKey = 'common.error_occurred') {
 /**
  * Renders and sends/edits the submission preview screen.
  */
+const MAIN_MENU_KB = {
+  inline_keyboard: [[{ text: t('common.main_menu', 'en'), callback_data: 'btn:main_menu' }]],
+};
+
+const SUB_CANCEL_KB = {
+  inline_keyboard: [[{ text: t('common.cancel', 'en'), callback_data: 'sub:x' }]],
+};
+
 async function showSubmissionPreview(draft, { editQuery = null, chatId = null } = {}) {
   const preview = renderSubmissionPreview(draft, draft.is_direct_publish);
   const kb = buildSubmissionConfirmKeyboard(draft.program_type || 'event');
@@ -330,9 +338,9 @@ async function advanceAfterLocationStep(userId, res, { editQuery = null, chatId 
     await showSubmissionPreview(res.draft, { editQuery, chatId });
   } else if (res.nextState === SUBMISSION_STATES.LINK_URL) {
     if (editQuery) {
-      await safeEditQueryMessage(editQuery, t('link.prompt', 'en'));
+      await safeEditQueryMessage(editQuery, t('link.prompt', 'en'), SUB_CANCEL_KB);
     } else {
-      await api.sendMessage({ chat_id: chatId, text: t('link.prompt', 'en'), parse_mode: 'Markdown' });
+      await api.sendMessage({ chat_id: chatId, text: t('link.prompt', 'en'), parse_mode: 'Markdown', reply_markup: SUB_CANCEL_KB });
     }
   } else if (res.nextState === SUBMISSION_STATES.NEEDS_REG) {
     const regKb = buildYesSkipKeyboard(t('reg.yes', 'en'), 'sub:reg:yes', t('reg.no', 'en'), 'sub:reg:no');
@@ -552,9 +560,9 @@ async function sendPendingQueue(chatId, { editQuery = null, doneKeyboard = null 
   const pendingEvents = await getEvents({ status: 'pending' });
   if (pendingEvents.length === 0) {
     if (editQuery) {
-      await safeEditQueryMessage(editQuery, '✅ No events currently pending approval.', doneKeyboard);
+      await safeEditQueryMessage(editQuery, '✅ No events currently pending approval.', doneKeyboard || MAIN_MENU_KB);
     } else {
-      await api.sendMessage({ chat_id: chatId, text: '✅ No events currently pending approval.' });
+      await api.sendMessage({ chat_id: chatId, text: '✅ No events currently pending approval.', reply_markup: MAIN_MENU_KB });
     }
     return;
   }
@@ -786,7 +794,7 @@ export async function handleMessageUpdate(message, ctx) {
       }
     }
 
-    await api.sendMessage({ chat_id: chatId, text: t('command.setup_success', 'en') });
+    await api.sendMessage({ chat_id: chatId, text: t('command.setup_success', 'en'), reply_markup: MAIN_MENU_KB });
     return;
   }
 
@@ -807,6 +815,7 @@ export async function handleMessageUpdate(message, ctx) {
       chat_id: chatId,
       text: `🌱 *Development Seed Data Completed:*\n\n\`\`\`\n${logText}\n\`\`\``,
       parse_mode: 'Markdown',
+      reply_markup: buildOwnerDoneKeyboard(),
     });
     return;
   }
@@ -1011,7 +1020,7 @@ export async function handleMessageUpdate(message, ctx) {
   if (text === '/mysubmissions') {
     const allowed = await canSubmit(userId);
     if (!allowed) {
-      await api.sendMessage({ chat_id: chatId, text: t('submit.access_restricted', 'en') });
+      await api.sendMessage({ chat_id: chatId, text: t('submit.access_restricted', 'en'), reply_markup: MAIN_MENU_KB });
       return;
     }
     const mine = await getEventsBySubmitter(userId);
@@ -1031,6 +1040,7 @@ export async function handleMessageUpdate(message, ctx) {
         chat_id: chatId,
         text: t('submit.access_restricted', 'en'),
         parse_mode: 'Markdown',
+        reply_markup: MAIN_MENU_KB,
       });
       return;
     }
@@ -1125,7 +1135,7 @@ export async function handleMessageUpdate(message, ctx) {
       return;
     }
     const summaryText = await buildAdminsSummaryText();
-    await api.sendMessage({ chat_id: chatId, text: summaryText, parse_mode: 'Markdown' });
+    await api.sendMessage({ chat_id: chatId, text: summaryText, parse_mode: 'Markdown', reply_markup: buildOwnerDoneKeyboard() });
     return;
   }
 
@@ -1495,10 +1505,11 @@ export async function handleMessageUpdate(message, ctx) {
           chat_id: chatId,
           text: t('rep.edit_submitted_dm', 'en', { title: safeEscape(updatedEv.title) }),
           parse_mode: 'Markdown',
+          reply_markup: MAIN_MENU_KB,
         });
       } catch (err) {
         await clearSession(userId);
-        await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
+        await api.sendMessage({ chat_id: chatId, text: formatUserError(err), reply_markup: MAIN_MENU_KB });
       }
       return;
     }
@@ -1582,9 +1593,10 @@ export async function handleMessageUpdate(message, ctx) {
           chat_id: chatId,
           text: t('admin.edit_updated_success', 'en', { fieldName: field }),
           parse_mode: 'Markdown',
+          reply_markup: MAIN_MENU_KB,
         });
       } catch (err) {
-        await api.sendMessage({ chat_id: chatId, text: formatUserError(err) });
+        await api.sendMessage({ chat_id: chatId, text: formatUserError(err), reply_markup: MAIN_MENU_KB });
       }
       return;
     }
@@ -2198,7 +2210,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     await ack();
     const allowed = await canSubmit(userId);
     if (!allowed) {
-      await safeEditQueryMessage(query, t('submit.access_restricted', 'en'));
+      await safeEditQueryMessage(query, t('submit.access_restricted', 'en'), MAIN_MENU_KB);
       return;
     }
     const mine = await getEventsBySubmitter(userId);
@@ -2210,7 +2222,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     await ack();
     const allowed = await canSubmit(userId);
     if (!allowed) {
-      await safeEditQueryMessage(query, t('submit.access_restricted', 'en'));
+      await safeEditQueryMessage(query, t('submit.access_restricted', 'en'), MAIN_MENU_KB);
       return;
     }
 
@@ -2232,7 +2244,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const eventId = parseInt(data.split(':')[2], 10);
     const ev = await getEventById(eventId);
     if (!ev) {
-      await safeEditQueryMessage(query, t('common.not_found', 'en'));
+      await safeEditQueryMessage(query, t('common.not_found', 'en'), MAIN_MENU_KB);
       return;
     }
     const card = formatSingleEvent(ev);
@@ -2266,7 +2278,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
 
     const failStaleSub = async () => {
       await ack(t('dp.expired', 'en'), true);
-      await safeEditQueryMessage(query, t('dp.expired', 'en'));
+      await safeEditQueryMessage(query, t('dp.expired', 'en'), MAIN_MENU_KB);
     };
 
     if (data === 'sub:x') {
@@ -2338,7 +2350,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       const startDt = draft.start_datetime || (pType !== 'event' ? nowSec() : null);
       if (!draft.title || !startDt) {
         await ack(t('dp.expired', 'en'), true);
-        await safeEditQueryMessage(query, t('dp.expired', 'en'));
+        await safeEditQueryMessage(query, t('dp.expired', 'en'), MAIN_MENU_KB);
         await clearSession(userId);
         return;
       }
@@ -2426,7 +2438,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
             console.warn('[router] ADMIN_GROUP_ID is not configured, cannot send failure alert.');
           }
 
-          await safeEditQueryMessage(query, t('admin.broadcast_failed_dm', 'en', { title: safeEscape(created.title) }));
+          await safeEditQueryMessage(query, t('admin.broadcast_failed_dm', 'en', { title: safeEscape(created.title) }), MAIN_MENU_KB);
           return;
         }
 
@@ -2443,9 +2455,9 @@ export async function handleCallbackQueryUpdate(query, ctx) {
           }
         }
 
-        await safeEditQueryMessage(query, t('submit.direct_published_success', 'en', { title: safeEscape(created.title) }));
+        await safeEditQueryMessage(query, t('submit.direct_published_success', 'en', { title: safeEscape(created.title) }), MAIN_MENU_KB);
       } else {
-        await safeEditQueryMessage(query, t('submit.submitted_success', 'en', { title: safeEscape(created.title) }));
+        await safeEditQueryMessage(query, t('submit.submitted_success', 'en', { title: safeEscape(created.title) }), MAIN_MENU_KB);
         await sendAdminPendingNotification(created);
       }
       return;
@@ -2983,7 +2995,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       const eventId = parseInt(data.split(':')[2], 10);
       const ev = await getEventById(eventId);
       if (!ev) {
-        await safeEditQueryMessage(query, t('common.not_found', 'en'));
+        await safeEditQueryMessage(query, t('common.not_found', 'en'), MAIN_MENU_KB);
         return;
       }
       await safeEditQueryMessage(
@@ -3000,7 +3012,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       const eventId = parseInt(parts[3], 10);
       if (fieldCode === 'x') {
         await clearSession(userId);
-        await safeEditQueryMessage(query, t('common.cancelled', 'en'));
+        await safeEditQueryMessage(query, t('common.cancelled', 'en'), MAIN_MENU_KB);
         return;
       }
       const fieldMap = { t: 'title', d: 'date', l: 'location', lk: 'link', dl: 'deadline' };
@@ -3061,6 +3073,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
               chat_id: requestedBy,
               text: t('rep.edit_approved_dm', 'en', { title: safeEscape(updated.title) }),
               parse_mode: 'Markdown',
+              reply_markup: MAIN_MENU_KB,
             });
           } catch (e) {}
         }
@@ -3086,6 +3099,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
               chat_id: requestedBy,
               text: t('rep.edit_rejected_dm', 'en', { title: safeEscape(ev.title) }),
               parse_mode: 'Markdown',
+              reply_markup: MAIN_MENU_KB,
             });
           } catch (e) {}
         }
@@ -3268,7 +3282,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       const eventId = parseInt(data.split(':')[2], 10);
       const ev = await getEventById(eventId);
       if (!ev) {
-        await safeEditQueryMessage(query, t('common.not_found', 'en'));
+        await safeEditQueryMessage(query, t('common.not_found', 'en'), MAIN_MENU_KB);
         return;
       }
       await safeEditQueryMessage(
@@ -3307,7 +3321,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
           'HTML'
         );
       } catch (err) {
-        await safeEditQueryMessage(query, formatUserError(err));
+        await safeEditQueryMessage(query, formatUserError(err), MAIN_MENU_KB);
       }
       return;
     }
@@ -3337,7 +3351,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
 
       if (fieldCode === 'x') {
         await clearSession(userId);
-        await safeEditQueryMessage(query, t('common.cancelled', 'en'));
+        await safeEditQueryMessage(query, t('common.cancelled', 'en'), MAIN_MENU_KB);
         return;
       }
 

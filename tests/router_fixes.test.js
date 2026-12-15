@@ -819,4 +819,40 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     assert.equal(afterManual.state, SUBMISSION_STATES.NEEDS_REG);
     assert.equal(afterManual.data.location, 'Block 52 Room 101');
   });
+
+  it('14. Terminal success, error, and expired messages include Main Menu button', async () => {
+    const now = Math.floor(Date.now() / 1000);
+
+    // 1) Restricted user hitting /submit gets Main Menu button
+    state.apiCalls.length = 0;
+    await handleMessageUpdate({ chat: { id: 9991, type: 'private' }, from: { id: 9991 }, text: '/submit' }, {});
+    const deniedMsg = state.apiCalls.find((c) => c.method === 'sendMessage' && c.params.chat_id === 9991);
+    assert.equal(deniedMsg.params.reply_markup.inline_keyboard[0][0].callback_data, 'btn:main_menu');
+
+    // 2) Stale sub:c gets Main Menu button
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(9991, 'sub:c'), {});
+    const expiredEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
+    assert.equal(expiredEdit.params.reply_markup.inline_keyboard[0][0].callback_data, 'btn:main_menu');
+
+    // 3) Successful submission gets Main Menu button
+    state.tables.sessions.push({
+      userId: 5001,
+      state: SUBMISSION_STATES.CONFIRM,
+      data: {
+        program_type: 'event',
+        title: 'Menu Nav Event',
+        club: 1,
+        category: 1,
+        start_datetime: now + 3600,
+        location: 'Red Carpet',
+        raw_content: { media_type: 'text', caption: '', submitter_telegram_id: 5001 },
+      },
+      updatedAt: now,
+    });
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(5001, 'sub:c'), {});
+    const successEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
+    assert.equal(successEdit.params.reply_markup.inline_keyboard[0][0].callback_data, 'btn:main_menu');
+  });
 });
