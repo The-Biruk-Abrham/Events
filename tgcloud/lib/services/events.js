@@ -106,14 +106,14 @@ export async function getEvents({
       )
       .sort((a, b) => (a.deadlineDatetime ?? a.startDatetime) - (b.deadlineDatetime ?? b.startDatetime));
   } else if (range === 'announcements') {
-    const thirtyDaysAgo = referenceSec - 30 * 86400;
+    const fifteenDaysAgo = referenceSec - 15 * 86400;
     filtered = filtered
       .filter(
         (ev) =>
           (ev.programType || 'event') === 'announcement' &&
           (ev.deadlineDatetime !== null && ev.deadlineDatetime !== undefined
             ? ev.deadlineDatetime > referenceSec
-            : ev.startDatetime >= thirtyDaysAgo)
+            : ev.startDatetime >= fifteenDaysAgo)
       )
       .sort((a, b) => b.startDatetime - a.startDatetime);
   }

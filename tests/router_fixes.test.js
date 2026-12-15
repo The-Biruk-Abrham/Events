@@ -877,16 +877,18 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     state.tables.events.push(
       { id: 10, title: 'Secret Draft', status: 'pending', clubId: 1, startDatetime: now + 3600, rawContent: { submitter_telegram_id: 5001 } },
       { id: 11, title: 'Hackathon AI Night', status: 'approved', clubId: 1, startDatetime: now + 3600, rawContent: { submitter_telegram_id: 5001, caption: 'Bring laptops' } },
-      { id: 12, title: 'Old Notice', programType: 'announcement', status: 'approved', clubId: 1, startDatetime: now - 40 * 86400, rawContent: {} }
+      { id: 12, title: 'Old Notice', programType: 'announcement', status: 'approved', clubId: 1, startDatetime: now - 16 * 86400, rawContent: {} },
+      { id: 13, title: 'Fresh Notice', programType: 'announcement', status: 'approved', clubId: 1, startDatetime: now - 5 * 86400, rawContent: {} }
     );
     state.apiCalls.length = 0;
     await handleCallbackQueryUpdate(makeQuery(9991, 'ev:v:10'), {});
     const blockedEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
     assert.match(blockedEdit.params.text, /not found/i);
 
-    // 3) Announcements > 30 days old without deadline are filtered out
+    // 3) Announcements > 15 days old without deadline are filtered out (<= 15 days kept)
     const activeAnns = await getEvents({ status: 'approved', range: 'announcements', referenceSec: now });
     assert.ok(!activeAnns.some((e) => e.id === 12));
+    assert.ok(activeAnns.some((e) => e.id === 13));
 
     // 4) /search finds approved upcoming event by keyword
     state.apiCalls.length = 0;
