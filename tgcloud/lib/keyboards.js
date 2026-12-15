@@ -24,6 +24,7 @@ export function buildStartKeyboard({ isOwner = false, isAdmin = false, isOfficer
     ],
     [
       { text: t('btn.categories', lang), callback_data: 'btn:categories' },
+      { text: t('btn.search', lang), callback_data: 'btn:search' },
     ],
   ];
 
@@ -501,6 +502,10 @@ export function buildOwnerPanelKeyboard(lang = 'en') {
       [
         { text: t('btn.view_officers', lang), callback_data: 'own:officers' },
         { text: t('btn.view_admins', lang), callback_data: 'own:admins' },
+      ],
+      [
+        { text: t('btn.manage_orgs', lang), callback_data: 'own:orgs' },
+        { text: t('btn.stats', lang), callback_data: 'own:stats' },
       ],
       [
         { text: t('btn.seed_data', lang), callback_data: 'own:seed_ask' },

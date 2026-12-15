@@ -50,6 +50,11 @@ export const OWNER_STATES = {
   CREATE_CLUB_NAME: 'own:club_name',
   CREATE_ORG_TYPE: 'own:org_type',
   CREATE_CLUB_GENRE: 'own:club_genre',
+  RENAME_CLUB_INPUT: 'own:ren_club_input',
+};
+
+export const USER_STATES = {
+  SEARCH_INPUT: 'usr:search_input',
 };
 
 export const ADMIN_STATES = {

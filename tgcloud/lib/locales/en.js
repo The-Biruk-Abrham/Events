@@ -75,6 +75,7 @@ export default {
   'btn.opportunities': '🎓 Opportunities',
   'btn.announcements': '📢 Announcements',
   'btn.categories': '🏷️ Browse by Category',
+  'btn.search': '🔍 Search',
   'btn.submit': '📝 Submit Post',
   'btn.mysubmissions': '📋 My Submissions',
   'btn.add_club_admin': '➕ Add Representative',
@@ -88,6 +89,8 @@ export default {
   'btn.view_admins': '🛡️ View Moderators',
   'btn.view_pending': '⏳ Pending Queue',
   'btn.back_owner_panel': '⚙️ Owner Panel',
+  'btn.manage_orgs': '🏛️ Manage Organizers',
+  'btn.stats': '📊 Stats',
 
   // Browsing Events (HTML)
   'events.today_empty': ({ dateLabel }) =>
@@ -351,6 +354,27 @@ export default {
     `✅ Your edit for *${title}* was approved and updated!`,
   'rep.edit_rejected_dm': ({ title }) =>
     `❌ Your edit request for *${title}* was not approved. The original post remains unchanged.`,
+  'search.prompt': '🔍 *Search Events & Opportunities*\n\nType a keyword (e.g. `AI`, `hackathon`, `football`, `scholarship`):',
+  'search.header': ({ query, count }) =>
+    `🔍 <b>Search: "${query}" · ${count} result${count === 1 ? '' : 's'}</b>\n\n`,
+  'search.empty': ({ query }) =>
+    `🔍 <b>Search: "${query}"</b>\n\nNo upcoming events or open opportunities matched your search.`,
+  'owner.manage_orgs_prompt': '🏛️ *Manage Organizers*\n\nSelect a club or office to rename or delete:',
+  'owner.org_detail_prompt': ({ name, type, count }) =>
+    `🏛️ *${name}*\nType: _${type}_\nVerified Reps: *${count}*\n\nChoose an action:`,
+  'owner.org_rename_prompt': ({ name }) => `✏️ Enter the new name for *${name}*:`,
+  'owner.org_renamed_success': ({ name }) => `✅ Organizer renamed to *${name}*.`,
+  'owner.org_delete_confirm': ({ name }) =>
+    `⚠️ *Delete "${name}"?*\n\nThis removes the organizer and unlinks its representatives. Existing published events remain.`,
+  'owner.org_deleted_success': ({ name }) => `🗑️ Organizer *${name}* has been deleted.`,
+  'owner.stats_report': ({ upcomingEvents, openOpps, pendingCount, clubsCount, repsCount, adminsCount }) =>
+    `📊 *AASTU Events Hub — Live Stats*\n\n` +
+    `📅 Upcoming Events: *${upcomingEvents}*\n` +
+    `🎓 Open Opportunities: *${openOpps}*\n` +
+    `⏳ Pending Approval: *${pendingCount}*\n` +
+    `🏛️ Registered Organizers: *${clubsCount}*\n` +
+    `👥 Verified Representatives: *${repsCount}*\n` +
+    `🛡️ Active Moderators: *${adminsCount}*`,
   'admin.rep_edit_card': ({ repName, title, club, changes }) =>
     `✏️ *REP EDITED — APPROVAL NEEDED*\n\n` +
     `📌 *Event:* ${title}\n` +

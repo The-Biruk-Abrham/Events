@@ -23,6 +23,7 @@ import {
   formatOpportunityEvents,
   formatAnnouncementEvents,
   formatCategoryEvents,
+  formatSearchEvents,
   formatAdminPendingCard,
   escapeHtml,
   safeEscape,
@@ -74,8 +75,9 @@ import {
   requestRepEdit,
   approveRepEdit,
   rejectRepEdit,
+  searchEvents,
 } from './services/events.js';
-import { getClubs, getClubById, createClub } from './services/clubs.js';
+import { getClubs, getClubById, createClub, renameClub, deleteClub } from './services/clubs.js';
 import {
   getOfficersForClub,
   getClubsForOfficer,
@@ -90,6 +92,7 @@ import {
   OWNER_STATES,
   ADMIN_STATES,
   REP_STATES,
+  USER_STATES,
   extractRawContent,
   extractTelegramIdFromMessage,
   renderSubmissionPreview,
@@ -978,7 +981,40 @@ export async function handleMessageUpdate(message, ctx) {
     return;
   }
 
-  // 8. Events Command (/events or /events <category>)
+  // 8. Events Command (/events or /events <category>) & Search
+  if (text === '/search' || text.startsWith('/search ')) {
+    const qText = text.slice(7).trim();
+    if (!qText) {
+      await setSession(userId, USER_STATES.SEARCH_INPUT, {});
+      await api.sendMessage({
+        chat_id: chatId,
+        text: t('search.prompt', 'en'),
+        parse_mode: 'Markdown',
+        reply_markup: MAIN_MENU_KB,
+      });
+      return;
+    }
+    const results = await searchEvents(qText);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatSearchEvents(qText, results, 1, 5, 'en', nowSec(), linkOpts);
+    const kb = buildPaginationKeyboard({
+      currentPage: 1,
+      totalPages,
+      prefix: `p:srch:${encodeURIComponent(qText).slice(0, 40)}`,
+      showMainMenu: true,
+      events: pageEvents,
+      startIdx,
+    });
+    await api.sendMessage({
+      chat_id: chatId,
+      text: formatted,
+      parse_mode: 'HTML',
+      link_preview_options: { is_disabled: true },
+      reply_markup: kb || MAIN_MENU_KB,
+    });
+    return;
+  }
+
   if (text.startsWith('/events')) {
     const parts = text.split(/\s+/);
     if (parts.length > 1) {
@@ -1235,9 +1271,10 @@ export async function handleMessageUpdate(message, ctx) {
   }
 
   // 11. Check Active Session State
+  const isPrivateChat = message.chat?.type === 'private';
   const session = await getSession(userId);
 
-  if (session) {
+  if (session && (isPrivateChat || session.state === ADMIN_STATES.EDIT_INPUT || session.state === ADMIN_STATES.REJECT_REASON)) {
     const state = session.state;
     const data = session.data || {};
 
@@ -1267,6 +1304,51 @@ export async function handleMessageUpdate(message, ctx) {
     // Album deduplication: If incoming message has a media_group_id matching an already captured media_group_id in this session,
     // ignore it safely so subsequent photos of an album do not corrupt session or fail title input.
     if (message.media_group_id && data.media_group_id && String(message.media_group_id) === String(data.media_group_id)) {
+      return;
+    }
+
+    if (state === USER_STATES.SEARCH_INPUT) {
+      const qText = (message.text || '').trim();
+      await clearSession(userId);
+      if (!qText) {
+        await api.sendMessage({ chat_id: chatId, text: t('search.prompt', 'en'), parse_mode: 'Markdown', reply_markup: MAIN_MENU_KB });
+        return;
+      }
+      const results = await searchEvents(qText);
+      const linkOpts = await resolveChannelLinkOpts(api);
+      const { text: formatted, totalPages, pageEvents, startIdx } = formatSearchEvents(qText, results, 1, 5, 'en', nowSec(), linkOpts);
+      const kb = buildPaginationKeyboard({
+        currentPage: 1,
+        totalPages,
+        prefix: `p:srch:${encodeURIComponent(qText).slice(0, 40)}`,
+        showMainMenu: true,
+        events: pageEvents,
+        startIdx,
+      });
+      await api.sendMessage({
+        chat_id: chatId,
+        text: formatted,
+        parse_mode: 'HTML',
+        link_preview_options: { is_disabled: true },
+        reply_markup: kb || MAIN_MENU_KB,
+      });
+      return;
+    }
+
+    if (state === OWNER_STATES.RENAME_CLUB_INPUT) {
+      const newName = (message.text || '').trim();
+      try {
+        const updated = await renameClub(userId, data.club_id, newName);
+        await clearSession(userId);
+        await api.sendMessage({
+          chat_id: chatId,
+          text: t('owner.org_renamed_success', 'en', { name: safeEscape(updated.name) }),
+          parse_mode: 'Markdown',
+          reply_markup: buildOwnerDoneKeyboard(),
+        });
+      } catch (err) {
+        await api.sendMessage({ chat_id: chatId, text: formatUserError(err), reply_markup: buildOwnerCancelKeyboard() });
+      }
       return;
     }
 
@@ -1842,6 +1924,11 @@ export async function handleMessageUpdate(message, ctx) {
   const isOfficer = await isVerifiedRep(userId);
   const userIsOwner = isOwner(userId);
 
+  // Group chats (e.g. Admin Group): never reply with idle hints to normal group conversation
+  if (!isPrivateChat) {
+    return;
+  }
+
   if (isForwarded || isMedia) {
     if (message.media_group_id) {
       const existingSession = await getSession(userId);
@@ -2153,6 +2240,35 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     return;
   }
 
+  if (data === 'btn:search') {
+    await ack();
+    await setSession(userId, USER_STATES.SEARCH_INPUT, {});
+    await safeEditQueryMessage(query, t('search.prompt', 'en'), MAIN_MENU_KB);
+    return;
+  }
+
+  if (data.startsWith('p:srch:')) {
+    await ack();
+    const parts = data.split(':');
+    const qEncoded = parts[2] || '';
+    const targetPage = parseInt(parts[3], 10) || 1;
+    let qText = qEncoded;
+    try { qText = decodeURIComponent(qEncoded); } catch (e) {}
+    const results = await searchEvents(qText);
+    const linkOpts = await resolveChannelLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatSearchEvents(qText, results, targetPage, 5, 'en', nowSec(), linkOpts);
+    const kb = buildPaginationKeyboard({
+      currentPage: targetPage,
+      totalPages,
+      prefix: `p:srch:${qEncoded}`,
+      showMainMenu: true,
+      events: pageEvents,
+      startIdx,
+    });
+    await safeEditQueryMessage(query, formatted, kb || MAIN_MENU_KB, 'HTML', { disableLinkPreview: true });
+    return;
+  }
+
   if (data === 'btn:categories') {
     await ack();
     const categoriesList = await getCategories();
@@ -2244,6 +2360,13 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const eventId = parseInt(data.split(':')[2], 10);
     const ev = await getEventById(eventId);
     if (!ev) {
+      await safeEditQueryMessage(query, t('common.not_found', 'en'), MAIN_MENU_KB);
+      return;
+    }
+    const rawEvCheck = ev.raw_content || ev.rawContent || {};
+    const isAdminOrOwner = await canPublishDirectly(userId);
+    const isEvSubmitter = Number(rawEvCheck.submitter_telegram_id) === Number(userId);
+    if (ev.status !== 'approved' && !isAdminOrOwner && !isEvSubmitter) {
       await safeEditQueryMessage(query, t('common.not_found', 'en'), MAIN_MENU_KB);
       return;
     }
@@ -3529,6 +3652,122 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       await ack();
       const summaryText = await buildAdminsSummaryText();
       await safeEditQueryMessage(query, summaryText, buildOwnerDoneKeyboard());
+      return;
+    }
+
+    if (data === 'own:stats') {
+      await ack();
+      const now = nowSec();
+      const [approvedEvs, approvedOpps, pendingEvs, clubsList, activeAdmins] = await Promise.all([
+        getEvents({ status: 'approved', programType: 'event', referenceSec: now }),
+        getEvents({ status: 'approved', range: 'opportunities', referenceSec: now }),
+        getEvents({ status: 'pending', referenceSec: now }),
+        getClubs(),
+        getActiveAdmins(),
+      ]);
+      const upcomingEvents = approvedEvs.filter((e) => e.startDatetime >= now - 86400).length;
+      const repsCount = clubsList.reduce((acc, c) => acc + (c.officersCount || 0), 0);
+      const statsText = t('owner.stats_report', 'en', {
+        upcomingEvents,
+        openOpps: approvedOpps.length,
+        pendingCount: pendingEvs.length,
+        clubsCount: clubsList.length,
+        repsCount,
+        adminsCount: activeAdmins.length,
+      });
+      await safeEditQueryMessage(query, statsText, buildOwnerDoneKeyboard());
+      return;
+    }
+
+    if (data === 'own:orgs') {
+      await ack();
+      const clubsList = await getClubs();
+      if (clubsList.length === 0) {
+        await safeEditQueryMessage(query, t('owner.no_clubs', 'en'), buildOwnerDoneKeyboard());
+        return;
+      }
+      const rows = clubsList.map((c) => {
+        const icon = c.categoryType === 'office' ? '🏢' : '🏛️';
+        return [{ text: `${icon} ${c.name} (${c.officersCount || 0} reps)`, callback_data: `own:org:${c.id}` }];
+      });
+      rows.push([{ text: t('btn.back_owner_panel', 'en'), callback_data: 'own:panel' }]);
+      await safeEditQueryMessage(query, t('owner.manage_orgs_prompt', 'en'), { inline_keyboard: rows });
+      return;
+    }
+
+    if (data.startsWith('own:org:')) {
+      await ack();
+      const clubId = parseInt(data.split(':')[2], 10);
+      const club = await getClubById(clubId);
+      if (!club) {
+        await safeEditQueryMessage(query, t('owner.no_clubs', 'en'), buildOwnerDoneKeyboard());
+        return;
+      }
+      const officers = await getOfficersForClub(clubId);
+      const text = t('owner.org_detail_prompt', 'en', {
+        name: safeEscape(club.name),
+        type: safeEscape(club.categoryType || 'club'),
+        count: officers.length,
+      });
+      await safeEditQueryMessage(query, text, {
+        inline_keyboard: [
+          [
+            { text: '✏️ Rename', callback_data: `own:org_ren:${clubId}` },
+            { text: '🗑️ Delete', callback_data: `own:org_del_ask:${clubId}` },
+          ],
+          [{ text: t('btn.back_owner_panel', 'en'), callback_data: 'own:panel' }],
+        ],
+      });
+      return;
+    }
+
+    if (data.startsWith('own:org_ren:')) {
+      await ack();
+      const clubId = parseInt(data.split(':')[2], 10);
+      const club = await getClubById(clubId);
+      if (!club) {
+        await safeEditQueryMessage(query, t('owner.no_clubs', 'en'), buildOwnerDoneKeyboard());
+        return;
+      }
+      await setSession(userId, OWNER_STATES.RENAME_CLUB_INPUT, { club_id: clubId });
+      await safeEditQueryMessage(
+        query,
+        t('owner.org_rename_prompt', 'en', { name: safeEscape(club.name) }),
+        buildOwnerCancelKeyboard()
+      );
+      return;
+    }
+
+    if (data.startsWith('own:org_del_ask:')) {
+      await ack();
+      const clubId = parseInt(data.split(':')[2], 10);
+      const club = await getClubById(clubId);
+      if (!club) {
+        await safeEditQueryMessage(query, t('owner.no_clubs', 'en'), buildOwnerDoneKeyboard());
+        return;
+      }
+      await safeEditQueryMessage(query, t('owner.org_delete_confirm', 'en', { name: safeEscape(club.name) }), {
+        inline_keyboard: [
+          [{ text: '✅ Yes, Delete Organizer', callback_data: `own:org_del:${clubId}` }],
+          [{ text: t('common.cancel', 'en'), callback_data: 'own:orgs' }],
+        ],
+      });
+      return;
+    }
+
+    if (data.startsWith('own:org_del:')) {
+      await ack();
+      const clubId = parseInt(data.split(':')[2], 10);
+      try {
+        const deleted = await deleteClub(userId, clubId);
+        await safeEditQueryMessage(
+          query,
+          t('owner.org_deleted_success', 'en', { name: safeEscape(deleted.name) }),
+          buildOwnerDoneKeyboard()
+        );
+      } catch (err) {
+        await safeEditQueryMessage(query, formatUserError(err), buildOwnerDoneKeyboard());
+      }
       return;
     }
 

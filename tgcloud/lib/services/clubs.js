@@ -60,3 +60,42 @@ export async function createClub(actorId, { name, categoryType = '', contactInfo
 
   return created[0];
 }
+
+export async function renameClub(actorId, clubId, newName) {
+  if (!isOwner(actorId)) {
+    const err = new Error('Unauthorized: Only the bot owner can rename organizers.');
+    err.isUserFacing = true;
+    throw err;
+  }
+  const cleanName = (newName || '').trim();
+  if (!cleanName || cleanName.length > 200) {
+    const err = new Error('Please enter a valid organizer name (1–200 characters).');
+    err.isUserFacing = true;
+    throw err;
+  }
+  const numericId = Number(clubId);
+  await db.update(clubs)
+    .set({ name: cleanName, updatedAt: nowSec() })
+    .where(eq(clubs.id, numericId))
+    .run();
+  return await getClubById(numericId);
+}
+
+export async function deleteClub(actorId, clubId) {
+  if (!isOwner(actorId)) {
+    const err = new Error('Unauthorized: Only the bot owner can delete organizers.');
+    err.isUserFacing = true;
+    throw err;
+  }
+  const numericId = Number(clubId);
+  const existing = await getClubById(numericId);
+  if (!existing) {
+    const err = new Error('Organizer not found.');
+    err.isUserFacing = true;
+    throw err;
+  }
+  // Delete child officer rows first (no foreign keys in runtime)
+  await db.delete(clubOfficers).where(eq(clubOfficers.clubId, numericId)).run();
+  await db.delete(clubs).where(eq(clubs.id, numericId)).run();
+  return existing;
+}

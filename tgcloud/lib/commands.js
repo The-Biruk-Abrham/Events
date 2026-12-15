@@ -10,6 +10,7 @@ export const PUBLIC_COMMANDS = [
   { command: 'opportunities', description: 'Browse open opportunities & sign-ups' },
   { command: 'announcements', description: 'View latest campus announcements' },
   { command: 'events', description: 'Browse events filtered by category' },
+  { command: 'search', description: 'Search events and opportunities by keyword' },
   { command: 'cancel', description: 'Cancel active action and return to main menu' },
   { command: 'help', description: 'Show bot commands and guide' },
 ];

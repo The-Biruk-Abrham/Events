@@ -62,7 +62,10 @@ export async function getEvents({
   categoryName = null,
   referenceSec = nowSec(),
 } = {}) {
-  const allEvents = await db.select().from(events).orderBy(asc(events.startDatetime)).all();
+  const baseQuery = status
+    ? db.select().from(events).where(eq(events.status, status)).orderBy(asc(events.startDatetime))
+    : db.select().from(events).orderBy(asc(events.startDatetime));
+  const allEvents = await baseQuery.all();
   const allClubs = await db.select().from(clubs).all();
   const allCategories = await db.select().from(categories).all();
 
@@ -103,11 +106,14 @@ export async function getEvents({
       )
       .sort((a, b) => (a.deadlineDatetime ?? a.startDatetime) - (b.deadlineDatetime ?? b.startDatetime));
   } else if (range === 'announcements') {
+    const thirtyDaysAgo = referenceSec - 30 * 86400;
     filtered = filtered
       .filter(
         (ev) =>
           (ev.programType || 'event') === 'announcement' &&
-          (ev.deadlineDatetime === null || ev.deadlineDatetime === undefined || ev.deadlineDatetime > referenceSec)
+          (ev.deadlineDatetime !== null && ev.deadlineDatetime !== undefined
+            ? ev.deadlineDatetime > referenceSec
+            : ev.startDatetime >= thirtyDaysAgo)
       )
       .sort((a, b) => b.startDatetime - a.startDatetime);
   }
@@ -627,4 +633,33 @@ export async function rejectRepEdit(actorId, eventId) {
     .run();
 
   return { event: await getEventById(numericId), requestedBy: pendingEdit.requested_by };
+}
+
+/**
+ * Keyword search across approved upcoming/open items (title, organizer, category, location, caption).
+ */
+export async function searchEvents(queryText, referenceSec = nowSec()) {
+  const q = String(queryText || '').trim().toLowerCase();
+  if (!q) return [];
+  const approved = await getEvents({ status: 'approved', referenceSec });
+  const { start: todayStart } = getTodayRange(referenceSec);
+  return approved.filter((ev) => {
+    const pType = ev.programType || ev.program_type || 'event';
+    const isActive = pType === 'event'
+      ? (ev.startDatetime >= todayStart || (ev.endDatetime && ev.endDatetime >= referenceSec))
+      : (!ev.deadlineDatetime || ev.deadlineDatetime > referenceSec);
+    if (!isActive) return false;
+    const raw = ev.rawContent || ev.raw_content || {};
+    const haystack = [
+      ev.title,
+      ev.club_name,
+      ev.category_name,
+      ev.location,
+      raw.caption,
+    ]
+      .filter(Boolean)
+      .join(' ')
+      .toLowerCase();
+    return haystack.includes(q);
+  });
 }

@@ -855,4 +855,57 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     const successEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
     assert.equal(successEdit.params.reply_markup.inline_keyboard[0][0].callback_data, 'btn:main_menu');
   });
+
+  it('15. Guards group chats and private ev:v:<id>, expires old announcements, and supports /search, stats, and organizer management', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const { OWNER_ID } = await import('../tgcloud/lib/config.js');
+    const { getEvents } = await import('../tgcloud/lib/services/events.js');
+
+    // 1) Group chat message does not hijack private session or reply with idle hint
+    state.tables.sessions.push({
+      userId: 5001,
+      state: SUBMISSION_STATES.TITLE,
+      data: { program_type: 'event' },
+      updatedAt: now,
+    });
+    state.apiCalls.length = 0;
+    await handleMessageUpdate({ chat: { id: -100999, type: 'supergroup' }, from: { id: 5001 }, text: 'Random group chat' }, {});
+    assert.equal(state.apiCalls.length, 0);
+    assert.equal(state.tables.sessions.find((s) => s.userId === 5001).state, SUBMISSION_STATES.TITLE);
+
+    // 2) ev:v:<id> blocks non-approved events from unrelated users
+    state.tables.events.push(
+      { id: 10, title: 'Secret Draft', status: 'pending', clubId: 1, startDatetime: now + 3600, rawContent: { submitter_telegram_id: 5001 } },
+      { id: 11, title: 'Hackathon AI Night', status: 'approved', clubId: 1, startDatetime: now + 3600, rawContent: { submitter_telegram_id: 5001, caption: 'Bring laptops' } },
+      { id: 12, title: 'Old Notice', programType: 'announcement', status: 'approved', clubId: 1, startDatetime: now - 40 * 86400, rawContent: {} }
+    );
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(9991, 'ev:v:10'), {});
+    const blockedEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
+    assert.match(blockedEdit.params.text, /not found/i);
+
+    // 3) Announcements > 30 days old without deadline are filtered out
+    const activeAnns = await getEvents({ status: 'approved', range: 'announcements', referenceSec: now });
+    assert.ok(!activeAnns.some((e) => e.id === 12));
+
+    // 4) /search finds approved upcoming event by keyword
+    state.apiCalls.length = 0;
+    await handleMessageUpdate({ chat: { id: 9991, type: 'private' }, from: { id: 9991 }, text: '/search Hackathon' }, {});
+    const searchMsg = state.apiCalls.find((c) => c.method === 'sendMessage' && c.params.chat_id === 9991);
+    assert.match(searchMsg.params.text, /Hackathon AI Night/);
+
+    // 5) Owner stats & organizer rename/delete
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(OWNER_ID, 'own:stats'), {});
+    const statsEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
+    assert.match(statsEdit.params.text, /Live Stats/);
+
+    await handleCallbackQueryUpdate(makeQuery(OWNER_ID, 'own:org_ren:1'), {});
+    await handleMessageUpdate({ chat: { id: OWNER_ID, type: 'private' }, from: { id: OWNER_ID }, text: 'Renamed Club' }, {});
+    assert.equal(state.tables.clubs.find((c) => c.id === 1).name, 'Renamed Club');
+
+    await handleCallbackQueryUpdate(makeQuery(OWNER_ID, 'own:org_del:1'), {});
+    assert.ok(!state.tables.clubs.some((c) => c.id === 1));
+    assert.ok(!state.tables.club_officers.some((o) => o.clubId === 1));
+  });
 });

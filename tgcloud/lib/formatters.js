@@ -718,6 +718,44 @@ export function formatAnnouncementEvents(
 }
 
 /**
+ * Formats keyword search results in HTML.
+ */
+export function formatSearchEvents(
+  queryText,
+  events,
+  page = 1,
+  pageSize = 5,
+  lang = 'en',
+  referenceSec = nowSec(),
+  linkOpts = undefined
+) {
+  const qEsc = escapeHtml(String(queryText || '').trim());
+  const totalCount = (events || []).length;
+  if (totalCount === 0) {
+    return {
+      text: t('search.empty', lang, { query: qEsc }),
+      totalPages: 0,
+      totalCount: 0,
+      pageEvents: [],
+      startIdx: 0,
+    };
+  }
+  const header = t('search.header', lang, { query: qEsc, count: totalCount });
+  const cards = events.map((ev, idx) =>
+    formatEventCard(ev, { referenceSec, showDate: true, showStatus: true, showTypeBadge: true, index: idx + 1, lang, linkOpts })
+  );
+  return paginateFormattedItems({
+    header,
+    items: events,
+    itemStrings: cards,
+    separator: `\n\n${CARD_DIVIDER}\n\n`,
+    page,
+    pageSize,
+    lang,
+  });
+}
+
+/**
  * Dedicated channel post formatter.
  * 1. Forwarded submissions: returns original caption/text completely untouched.
  * 2. Manual submissions: builds full structured post from all fields.
