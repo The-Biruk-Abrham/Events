@@ -76,6 +76,7 @@ import {
   approveRepEdit,
   rejectRepEdit,
   searchEvents,
+  cleanupOldEvents,
 } from './services/events.js';
 import { getClubs, getClubById, createClub, renameClub, deleteClub } from './services/clubs.js';
 import {
@@ -559,7 +560,10 @@ async function getRoleMenuState(userId) {
 }
 
 async function sendPendingQueue(chatId, { editQuery = null, doneKeyboard = null } = {}) {
-  try { await cleanupExpiredSessions(); } catch (e) {}
+  try {
+    await cleanupExpiredSessions();
+    await cleanupOldEvents();
+  } catch (e) {}
   const pendingEvents = await getEvents({ status: 'pending' });
   if (pendingEvents.length === 0) {
     if (editQuery) {
@@ -3634,7 +3638,10 @@ export async function handleCallbackQueryUpdate(query, ctx) {
 
     if (data === 'own:seed') {
       await ack();
-      try { await cleanupExpiredSessions(); } catch (e) {}
+      try {
+        await cleanupExpiredSessions();
+        await cleanupOldEvents();
+      } catch (e) {}
       const logs = await runSeed(userId);
       const logText = logs.length > 0 ? logs.join('\n') : 'All sample categories, organizers, and events already exist.';
       await safeEditQueryMessage(query, `🌱 *Sample Data Seeded:*\n\n\`\`\`\n${logText}\n\`\`\``, buildOwnerDoneKeyboard());

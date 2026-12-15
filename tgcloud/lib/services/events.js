@@ -663,3 +663,47 @@ export async function searchEvents(queryText, referenceSec = nowSec()) {
     return haystack.includes(q);
   });
 }
+
+/**
+ * Automatically purges stale historical rows from the events table:
+ * - rejected / cancelled posts older than 30 days
+ * - approved events / opportunities / announcements expired more than 60 days ago
+ * Never deletes pending submissions.
+ */
+export async function cleanupOldEvents(referenceSec = nowSec()) {
+  const rejectedCutoff = referenceSec - 30 * 86400;
+  const expiredCutoff = referenceSec - 60 * 86400;
+
+  const all = await db.select().from(events).all();
+  const idsToDelete = [];
+
+  for (const ev of all) {
+    if (ev.status === 'pending') continue;
+
+    if (ev.status === 'rejected' || ev.status === 'cancelled') {
+      const refTime = ev.submittedAt ?? ev.submitted_at ?? ev.startDatetime ?? ev.start_datetime ?? 0;
+      if (refTime < rejectedCutoff) {
+        idsToDelete.push(ev.id);
+      }
+      continue;
+    }
+
+    if (ev.status === 'approved') {
+      const pType = ev.programType || ev.program_type || 'event';
+      let relevantEnd = 0;
+      if (pType === 'event') {
+        relevantEnd = ev.endDatetime ?? ev.end_datetime ?? ev.startDatetime ?? ev.start_datetime ?? 0;
+      } else {
+        relevantEnd = ev.deadlineDatetime ?? ev.deadline_datetime ?? ev.startDatetime ?? ev.start_datetime ?? 0;
+      }
+      if (relevantEnd > 0 && relevantEnd < expiredCutoff) {
+        idsToDelete.push(ev.id);
+      }
+    }
+  }
+
+  for (const id of idsToDelete) {
+    await db.delete(events).where(eq(events.id, id)).run();
+  }
+  return idsToDelete.length;
+}

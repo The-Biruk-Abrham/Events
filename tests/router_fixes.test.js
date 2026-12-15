@@ -910,4 +910,25 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     assert.ok(!state.tables.clubs.some((c) => c.id === 1));
     assert.ok(!state.tables.club_officers.some((o) => o.clubId === 1));
   });
+
+  it('16. cleanupOldEvents purges >30d rejected/cancelled and >60d expired approved posts while keeping pending and recent items', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const { cleanupOldEvents } = await import('../tgcloud/lib/services/events.js');
+
+    state.tables.events.push(
+      { id: 20, title: 'Old Rejected', status: 'rejected', startDatetime: now - 40 * 86400, submittedAt: now - 35 * 86400 },
+      { id: 21, title: 'Old Cancelled', status: 'cancelled', startDatetime: now - 40 * 86400, submittedAt: now - 35 * 86400 },
+      { id: 22, title: 'Old Expired Event', status: 'approved', programType: 'event', startDatetime: now - 70 * 86400, submittedAt: now - 75 * 86400 },
+      { id: 23, title: 'Old Pending Kept', status: 'pending', startDatetime: now - 90 * 86400, submittedAt: now - 90 * 86400 },
+      { id: 24, title: 'Recent Approved Kept', status: 'approved', programType: 'event', startDatetime: now - 10 * 86400, submittedAt: now - 10 * 86400 }
+    );
+
+    const deletedCount = await cleanupOldEvents(now);
+    assert.equal(deletedCount, 3);
+    assert.ok(!state.tables.events.some((e) => e.id === 20));
+    assert.ok(!state.tables.events.some((e) => e.id === 21));
+    assert.ok(!state.tables.events.some((e) => e.id === 22));
+    assert.ok(state.tables.events.some((e) => e.id === 23));
+    assert.ok(state.tables.events.some((e) => e.id === 24));
+  });
 });
