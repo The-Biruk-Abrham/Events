@@ -54,6 +54,8 @@ import {
   buildOwnerCancelKeyboard,
   buildOwnerDoneKeyboard,
   buildOwnerSeedConfirmKeyboard,
+  buildDigestSettingsKeyboard,
+  buildOwnerDigestKeyboard,
   buildClubGenreKeyboard,
   buildRetryBroadcastKeyboard,
 } from './keyboards.js';
@@ -78,6 +80,18 @@ import {
   searchEvents,
   cleanupOldEvents,
 } from './services/events.js';
+import {
+  getSubscriber,
+  toggleSubscriber,
+  hasEventReminder,
+  toggleEventReminder,
+} from './services/notifications.js';
+import {
+  runDailyDigest,
+  runWeeklyDigest,
+  processDueReminders,
+  notifyEventWatchers,
+} from './digest.js';
 import { getClubs, getClubById, createClub, renameClub, deleteClub } from './services/clubs.js';
 import {
   getOfficersForClub,
@@ -536,6 +550,33 @@ async function advanceAfterContentStep(userId, updatedDraft, { isAlbum = false, 
   }
 }
 
+async function buildSingleEventKeyboard(ev, userId, postUrl) {
+  const inlineRows = [];
+  if (postUrl) {
+    inlineRows.push([{ text: t('events.read_full_post_btn', 'en'), url: postUrl }]);
+  }
+  if (ev.status === 'approved') {
+    const hasRem = await hasEventReminder(userId, ev.id);
+    inlineRows.push([{
+      text: t(hasRem ? 'events.notify_set_btn' : 'events.notify_me_btn', 'en'),
+      callback_data: `rem:t:${ev.id}`,
+    }]);
+  }
+  const rawEv = ev.raw_content || ev.rawContent || {};
+  const isSubmitter = Number(rawEv.submitter_telegram_id) === Number(userId);
+  if ((ev.status === 'approved' || ev.status === 'pending') && isSubmitter) {
+    inlineRows.push([{ text: t('rep.edit_btn', 'en'), callback_data: `rep:edt:${ev.id}` }]);
+  }
+  if (ev.status === 'approved' && (await canPublishDirectly(userId))) {
+    inlineRows.push([{ text: t('events.unpublish_btn', 'en'), callback_data: `adm:del_ask:${ev.id}` }]);
+  }
+  inlineRows.push([
+    { text: t('btn.today', 'en'), callback_data: 'btn:today' },
+    { text: t('common.main_menu', 'en'), callback_data: 'btn:main_menu' },
+  ]);
+  return { inline_keyboard: inlineRows };
+}
+
 async function getRoleMenuState(userId) {
   const userIsOwner = isOwner(userId);
   const userIsAdmin = await isAdmin(userId);
@@ -839,6 +880,28 @@ export async function handleMessageUpdate(message, ctx) {
 
   if (text.startsWith('/start')) {
     await clearSession(userId);
+    const startParts = text.split(/\s+/);
+    if (startParts[1] && startParts[1].startsWith('rem_')) {
+      const targetEvId = parseInt(startParts[1].slice(4), 10);
+      if (targetEvId) {
+        const ev = await getEventById(targetEvId);
+        if (ev && ev.status === 'approved') {
+          const card = formatSingleEvent(ev);
+          const linkOpts = await resolveChannelLinkOpts(api);
+          const postUrl = buildChannelPostUrl(ev, linkOpts);
+          const kb = await buildSingleEventKeyboard(ev, userId, postUrl);
+          await api.sendMessage({
+            chat_id: chatId,
+            text: card,
+            parse_mode: 'HTML',
+            link_preview_options: { is_disabled: true },
+            reply_markup: kb,
+          });
+          return;
+        }
+      }
+    }
+
     const { roleBadge, kb } = await getRoleMenuState(userId);
 
     if (message.chat?.type === 'private') {
@@ -850,6 +913,21 @@ export async function handleMessageUpdate(message, ctx) {
       roleBadge,
     });
     await api.sendMessage({ chat_id: chatId, text: welcome, parse_mode: 'Markdown', reply_markup: kb });
+    return;
+  }
+
+  if (text === '/digest') {
+    const sub = await getSubscriber(userId);
+    const settingsText = t('digest.settings_text', 'en', {
+      dailyOn: Boolean(sub?.dailyDigest),
+      weeklyOn: Boolean(sub?.weeklyDigest),
+    });
+    await api.sendMessage({
+      chat_id: chatId,
+      text: settingsText,
+      parse_mode: 'Markdown',
+      reply_markup: buildDigestSettingsKeyboard(sub || {}),
+    });
     return;
   }
 
@@ -1674,6 +1752,7 @@ export async function handleMessageUpdate(message, ctx) {
             extraMessageId: raw.channel_extra_message_id,
           });
         }
+        try { await notifyEventWatchers({ api, event: updatedEvent, kind: 'updated' }); } catch (e) {}
 
         await api.sendMessage({
           chat_id: chatId,
@@ -2244,6 +2323,29 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     return;
   }
 
+  if (data === 'btn:digest') {
+    await ack();
+    const sub = await getSubscriber(userId);
+    const settingsText = t('digest.settings_text', 'en', {
+      dailyOn: Boolean(sub?.dailyDigest),
+      weeklyOn: Boolean(sub?.weeklyDigest),
+    });
+    await safeEditQueryMessage(query, settingsText, buildDigestSettingsKeyboard(sub || {}));
+    return;
+  }
+
+  if (data.startsWith('dig:tog:')) {
+    await ack();
+    const which = data.split(':')[2] === 'weekly' ? 'weeklyDigest' : 'dailyDigest';
+    const sub = await toggleSubscriber(userId, which);
+    const settingsText = t('digest.settings_text', 'en', {
+      dailyOn: Boolean(sub?.dailyDigest),
+      weeklyOn: Boolean(sub?.weeklyDigest),
+    });
+    await safeEditQueryMessage(query, settingsText, buildDigestSettingsKeyboard(sub || {}));
+    return;
+  }
+
   if (data === 'btn:search') {
     await ack();
     await setSession(userId, USER_STATES.SEARCH_INPUT, {});
@@ -2377,24 +2479,27 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const card = formatSingleEvent(ev);
     const linkOpts = await resolveChannelLinkOpts(api);
     const postUrl = buildChannelPostUrl(ev, linkOpts);
-    const inlineRows = [];
-    if (postUrl) {
-      inlineRows.push([{ text: t('events.read_full_post_btn', 'en'), url: postUrl }]);
-    }
-    const rawEv = ev.raw_content || ev.rawContent || {};
-    const isSubmitter = Number(rawEv.submitter_telegram_id) === Number(userId);
-    if ((ev.status === 'approved' || ev.status === 'pending') && isSubmitter) {
-      inlineRows.push([{ text: t('rep.edit_btn', 'en'), callback_data: `rep:edt:${ev.id}` }]);
-    }
-    if (ev.status === 'approved' && (await canPublishDirectly(userId))) {
-      inlineRows.push([{ text: t('events.unpublish_btn', 'en'), callback_data: `adm:del_ask:${ev.id}` }]);
-    }
-    inlineRows.push([
-      { text: t('btn.today', 'en'), callback_data: 'btn:today' },
-      { text: t('common.main_menu', 'en'), callback_data: 'btn:main_menu' },
-    ]);
-    const kb = { inline_keyboard: inlineRows };
+    const kb = await buildSingleEventKeyboard(ev, userId, postUrl);
     await safeEditQueryMessage(query, card, kb, 'HTML', { disableLinkPreview: true });
+    return;
+  }
+
+  if (data.startsWith('rem:t:')) {
+    const eventId = parseInt(data.split(':')[2], 10);
+    try {
+      const res = await toggleEventReminder(userId, eventId);
+      await ack(t(res.active ? 'events.notify_added' : 'events.notify_removed', 'en'), true);
+      const ev = await getEventById(eventId);
+      if (ev) {
+        const card = formatSingleEvent(ev);
+        const linkOpts = await resolveChannelLinkOpts(api);
+        const postUrl = buildChannelPostUrl(ev, linkOpts);
+        const kb = await buildSingleEventKeyboard(ev, userId, postUrl);
+        await safeEditQueryMessage(query, card, kb, 'HTML', { disableLinkPreview: true });
+      }
+    } catch (err) {
+      await ack(formatUserError(err), true);
+    }
     return;
   }
 
@@ -3189,6 +3294,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
             extraMessageId: rawUp.channel_extra_message_id,
           });
         }
+        try { await notifyEventWatchers({ api, event: updated, kind: 'updated' }); } catch (e) {}
         const adminName = user.first_name || user.username || String(userId);
         await safeEditQueryMessage(
           query,
@@ -3440,6 +3546,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
             extraMessageId: raw.channel_extra_message_id,
           });
         }
+        try { await notifyEventWatchers({ api, event: cancelled, kind: 'cancelled' }); } catch (e) {}
         const { kb } = await getRoleMenuState(userId);
         await safeEditQueryMessage(
           query,
@@ -3659,6 +3766,34 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       await ack();
       const summaryText = await buildAdminsSummaryText();
       await safeEditQueryMessage(query, summaryText, buildOwnerDoneKeyboard());
+      return;
+    }
+
+    if (data === 'own:digest') {
+      await ack();
+      await safeEditQueryMessage(query, t('digest.owner_menu', 'en'), buildOwnerDigestKeyboard());
+      return;
+    }
+
+    if (data.startsWith('own:dig:')) {
+      await ack();
+      const action = data.split(':')[2];
+      let summary = '';
+      if (action === 'daily') {
+        const res = await runDailyDigest({ api, channelId: CHANNEL_ID, force: true });
+        summary = res.skipped
+          ? 'ℹ️ No approved events scheduled for today.'
+          : `✅ *Daily Digest Sent!*\n• Events: *${res.eventsCount}*\n• Channel: ${res.channelSent ? '✅' : '❌'}\n• Bot Subscribers DMed: *${res.dmSent}*`;
+      } else if (action === 'weekly') {
+        const res = await runWeeklyDigest({ api, channelId: CHANNEL_ID, force: true });
+        summary = res.skipped
+          ? 'ℹ️ No approved events scheduled for this week.'
+          : `✅ *Weekly Digest Sent!*\n• Events: *${res.eventsCount}*\n• Channel: ${res.channelSent ? '✅' : '❌'}\n• Bot Subscribers DMed: *${res.dmSent}*`;
+      } else if (action === 'rem') {
+        const res = await processDueReminders({ api });
+        summary = `⏰ *Reminders Processed:* Checked *${res.checked}*, Sent *${res.sentCount}*.`;
+      }
+      await safeEditQueryMessage(query, summary, buildOwnerDoneKeyboard());
       return;
     }
 

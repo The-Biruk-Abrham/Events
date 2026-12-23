@@ -11,6 +11,7 @@ export const PUBLIC_COMMANDS = [
   { command: 'announcements', description: 'View latest campus announcements' },
   { command: 'events', description: 'Browse events filtered by category' },
   { command: 'search', description: 'Search events and opportunities by keyword' },
+  { command: 'digest', description: 'Subscribe to daily & weekly event notifications' },
   { command: 'cancel', description: 'Cancel active action and return to main menu' },
   { command: 'help', description: 'Show bot commands and guide' },
 ];

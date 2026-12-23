@@ -26,6 +26,9 @@ export function buildStartKeyboard({ isOwner = false, isAdmin = false, isOfficer
       { text: t('btn.categories', lang), callback_data: 'btn:categories' },
       { text: t('btn.search', lang), callback_data: 'btn:search' },
     ],
+    [
+      { text: t('btn.digest', lang), callback_data: 'btn:digest' },
+    ],
   ];
 
   if (isOwner || isAdmin || isOfficer) {
@@ -508,6 +511,7 @@ export function buildOwnerPanelKeyboard(lang = 'en') {
         { text: t('btn.stats', lang), callback_data: 'own:stats' },
       ],
       [
+        { text: t('btn.send_digest', lang), callback_data: 'own:digest' },
         { text: t('btn.seed_data', lang), callback_data: 'own:seed_ask' },
       ],
       [
@@ -548,6 +552,27 @@ export function buildOwnerSeedConfirmKeyboard(lang = 'en') {
     inline_keyboard: [
       [{ text: t('owner.seed_confirm_btn', lang), callback_data: 'own:seed' }],
       [{ text: t('common.cancel', lang), callback_data: 'own:panel' }],
+    ],
+  };
+}
+
+export function buildDigestSettingsKeyboard({ dailyDigest = false, weeklyDigest = false }, lang = 'en') {
+  return {
+    inline_keyboard: [
+      [{ text: `${dailyDigest ? '✅' : '⬜'} Daily Digest (2:00 LT / 8 AM)`, callback_data: 'dig:tog:daily' }],
+      [{ text: `${weeklyDigest ? '✅' : '⬜'} Weekly Digest (Sun 2:00 LT / 8 PM)`, callback_data: 'dig:tog:weekly' }],
+      [{ text: t('common.main_menu', lang), callback_data: 'btn:main_menu' }],
+    ],
+  };
+}
+
+export function buildOwnerDigestKeyboard(lang = 'en') {
+  return {
+    inline_keyboard: [
+      [{ text: "☀️ Send Today's Digest Now", callback_data: 'own:dig:daily' }],
+      [{ text: '🗓️ Send Weekly Digest Now', callback_data: 'own:dig:weekly' }],
+      [{ text: '⏰ Process Due Reminders Now', callback_data: 'own:dig:rem' }],
+      [{ text: t('btn.back_owner_panel', lang), callback_data: 'own:panel' }],
     ],
   };
 }

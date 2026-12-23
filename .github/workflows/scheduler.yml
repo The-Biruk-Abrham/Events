@@ -1,0 +1,43 @@
+name: Scheduled Digests & Event Reminders
+
+on:
+  schedule:
+    # Every 15 minutes: process due "Notify Me" reminders
+    - cron: '*/15 * * * *'
+    # Daily at 05:00 UTC (8:00 AM EAT / 2:00 LT): Daily Today's Events digest
+    - cron: '0 5 * * *'
+    # Sunday at 17:00 UTC (8:00 PM EAT / 2:00 LT): Weekly Schedule digest
+    - cron: '0 17 * * 0'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Job mode: reminders | daily | weekly | all'
+        required: true
+        default: 'all'
+
+jobs:
+  run-schedule:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+      - run: npm ci
+      - name: Restore tgcloud credentials
+        if: ${{ secrets.TGCLOUD_CREDENTIALS != '' }}
+        run: |
+          mkdir -p .tgcloud
+          echo '${{ secrets.TGCLOUD_CREDENTIALS }}' > .tgcloud/credentials.json
+      - name: Execute scheduled job on tgcloud
+        run: |
+          MODE="reminders"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            MODE="${{ github.event.inputs.mode }}"
+          elif [ "${{ github.event.schedule }}" = "0 5 * * *" ]; then
+            MODE="daily"
+          elif [ "${{ github.event.schedule }}" = "0 17 * * 0" ]; then
+            MODE="weekly"
+          fi
+          npx tgcloud run endpoints/runSchedule "{\"mode\":\"$MODE\"}"

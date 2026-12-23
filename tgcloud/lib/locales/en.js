@@ -76,6 +76,7 @@ export default {
   'btn.announcements': '📢 Announcements',
   'btn.categories': '🏷️ Browse by Category',
   'btn.search': '🔍 Search',
+  'btn.digest': '🔔 Notifications',
   'btn.submit': '📝 Submit Post',
   'btn.mysubmissions': '📋 My Submissions',
   'btn.add_club_admin': '➕ Add Representative',
@@ -91,6 +92,7 @@ export default {
   'btn.back_owner_panel': '⚙️ Owner Panel',
   'btn.manage_orgs': '🏛️ Manage Organizers',
   'btn.stats': '📊 Stats',
+  'btn.send_digest': '📣 Send Digest',
 
   // Browsing Events (HTML)
   'events.today_empty': ({ dateLabel }) =>
@@ -337,6 +339,16 @@ export default {
     `❌ Rejecting *${title}*.\n\nType a short reason to send to the submitter, or tap *Skip Reason* to reject immediately:`,
   'admin.reject_skip_btn': '⏭️ Skip Reason & Reject',
   'events.unpublish_btn': '🗑️ Unpublish / Cancel',
+  'events.notify_me_btn': '🔔 Notify Me',
+  'events.notify_set_btn': '🔕 Reminder Set (Tap to Cancel)',
+  'events.notify_added': '🔔 Reminder set! We will notify you before it starts (and if anything changes).',
+  'events.notify_removed': '🔕 Reminder removed.',
+  'digest.settings_text': ({ dailyOn, weeklyOn }) =>
+    `🔔 *Notification & Digest Settings*\n\n` +
+    `• *Daily Today's Events (2:00 LT / 8:00 AM):* ${dailyOn ? '✅ ON' : '❌ OFF'}\n` +
+    `• *Weekly Schedule (Sunday 2:00 LT / 8:00 PM):* ${weeklyOn ? '✅ ON' : '❌ OFF'}\n\n` +
+    `Tap a button below to toggle:`,
+  'digest.owner_menu': '📣 *Manual Digest & Reminder Runner*\n\nChoose what to broadcast or run now:',
   'events.unpublish_confirm': ({ title }) =>
     `⚠️ <b>Unpublish &amp; Cancel "${title}"?</b>\n\nThis will remove it from all bot lists and delete the channel post if possible.`,
   'events.unpublish_confirm_btn': '✅ Yes, Unpublish',

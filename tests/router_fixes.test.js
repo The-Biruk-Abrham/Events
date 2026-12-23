@@ -11,8 +11,11 @@ const state = {
     club_officers: [],
     admins: [],
     sessions: [],
+    subscribers: [],
+    event_reminders: [],
+    digest_logs: [],
   },
-  nextId: { events: 1, clubs: 1, categories: 1, club_officers: 1, admins: 1 },
+  nextId: { events: 1, clubs: 1, categories: 1, club_officers: 1, admins: 1, event_reminders: 1 },
   apiCalls: [],
   failNextInsertEvents: null,
   failNextUpdateEventsCount: 0,
@@ -26,6 +29,7 @@ function matchWhere(row, cond) {
   if (cond.type === 'eq') return row[cond.col] === cond.val;
   if (cond.type === 'isNull') return row[cond.col] === null || row[cond.col] === undefined;
   if (cond.type === 'lt') return Number(row[cond.col]) < Number(cond.val);
+  if (cond.type === 'lte') return Number(row[cond.col]) <= Number(cond.val);
   return true;
 }
 
@@ -103,6 +107,7 @@ function match(row, cond) {
   if (cond.type === 'eq') return row[cond.col] === cond.val;
   if (cond.type === 'isNull') return row[cond.col] === null || row[cond.col] === undefined;
   if (cond.type === 'lt') return Number(row[cond.col]) < Number(cond.val);
+  if (cond.type === 'lte') return Number(row[cond.col]) <= Number(cond.val);
   return true;
 }
 export const db = {
@@ -147,6 +152,7 @@ export const isNull = (col) => ({ type: 'isNull', col });
 export const asc = (col) => col;
 export const gte = () => ({});
 export const lt = (col, val) => ({ type: 'lt', col, val });
+export const lte = (col, val) => ({ type: 'lte', col, val });
 export const sql = () => ({});
 `;
 
@@ -168,6 +174,9 @@ export const events = makeTable('events', [
 ]);
 export const admins = makeTable('admins', ['id', 'telegramId', 'name', 'permissionLevel', 'isActive', 'createdAt']);
 export const sessions = makeTable('sessions', ['userId', 'state', 'data', 'updatedAt']);
+export const subscribers = makeTable('subscribers', ['userId', 'dailyDigest', 'weeklyDigest', 'createdAt', 'updatedAt']);
+export const eventReminders = makeTable('event_reminders', ['id', 'eventId', 'userId', 'remindAt', 'sentAt', 'createdAt']);
+export const digestLogs = makeTable('digest_logs', ['digestKey', 'sentAt']);
 `;
 
 registerHooks({
@@ -209,8 +218,11 @@ function resetDb() {
     club_officers: [{ id: 1, clubId: 1, telegramId: 5001, createdAt: 1 }],
     admins: [{ id: 1, telegramId: 6001, name: 'Mod', permissionLevel: 'admin', isActive: true, createdAt: 1 }],
     sessions: [],
+    subscribers: [],
+    event_reminders: [],
+    digest_logs: [],
   };
-  state.nextId = { events: 1, clubs: 3, categories: 2, club_officers: 2, admins: 2 };
+  state.nextId = { events: 1, clubs: 3, categories: 2, club_officers: 2, admins: 2, event_reminders: 1 };
   state.apiCalls = [];
   state.failNextInsertEvents = null;
   state.failNextUpdateEventsCount = 0;
@@ -930,5 +942,63 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     assert.ok(!state.tables.events.some((e) => e.id === 22));
     assert.ok(state.tables.events.some((e) => e.id === 23));
     assert.ok(state.tables.events.some((e) => e.id === 24));
+  });
+
+  it('17. Supports Digest subscriptions, Daily/Weekly digest idempotency, Notify Me reminders, and watcher change alerts', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const { runDailyDigest, runWeeklyDigest, processDueReminders, notifyEventWatchers } = await import('../tgcloud/lib/digest.js');
+    const { CHANNEL_ID } = await import('../tgcloud/lib/config.js');
+
+    // 1) User toggles Daily and Weekly digest subscriptions
+    await handleCallbackQueryUpdate(makeQuery(9991, 'btn:digest'), {});
+    await handleCallbackQueryUpdate(makeQuery(9991, 'dig:tog:daily'), {});
+    await handleCallbackQueryUpdate(makeQuery(9991, 'dig:tog:weekly'), {});
+    const sub = state.tables.subscribers.find((s) => s.userId === 9991);
+    assert.equal(sub.dailyDigest, true);
+    assert.equal(sub.weeklyDigest, true);
+
+    // 2) Add an upcoming event today (+2h) and set Notify Me
+    state.tables.events.push({
+      id: 30,
+      title: 'Tech Talk Today',
+      programType: 'event',
+      status: 'approved',
+      clubId: 1,
+      location: 'Red Carpet',
+      startDatetime: now + 7200,
+      rawContent: { submitter_telegram_id: 5001, caption: 'Join us' },
+    });
+
+    await handleCallbackQueryUpdate(makeQuery(9991, 'rem:t:30'), {});
+    assert.equal(state.tables.event_reminders.length, 1);
+    assert.equal(state.tables.event_reminders[0].eventId, 30);
+
+    // 3) Daily & Weekly digests send to channel + subscribers and respect idempotency
+    state.apiCalls.length = 0;
+    const { api } = await import('sdk');
+    const d1 = await runDailyDigest({ api, channelId: CHANNEL_ID, referenceSec: now });
+    assert.equal(d1.skipped, false);
+    assert.equal(d1.dmSent, 1);
+    assert.ok(state.apiCalls.some((c) => c.method === 'sendMessage' && c.params.chat_id === CHANNEL_ID));
+
+    const d2 = await runDailyDigest({ api, channelId: CHANNEL_ID, referenceSec: now });
+    assert.equal(d2.skipped, true);
+    assert.equal(d2.reason, 'already_sent');
+
+    const w1 = await runWeeklyDigest({ api, channelId: CHANNEL_ID, referenceSec: now });
+    assert.equal(w1.skipped, false);
+    assert.equal(w1.dmSent, 1);
+
+    // 4) Due reminders fire when remindAt <= checkSec and mark sentAt
+    state.apiCalls.length = 0;
+    const remRes = await processDueReminders({ api, referenceSec: now + 4000 });
+    assert.equal(remRes.sentCount, 1);
+    assert.ok(state.tables.event_reminders[0].sentAt !== null);
+
+    // 5) Watcher alert on event update
+    state.apiCalls.length = 0;
+    const alertCount = await notifyEventWatchers({ api, event: { id: 30, title: 'Tech Talk Today' }, kind: 'updated' });
+    assert.equal(alertCount, 1);
+    assert.ok(state.apiCalls.some((c) => c.method === 'sendMessage' && c.params.chat_id === 9991 && /Event Updated/i.test(c.params.text)));
   });
 });

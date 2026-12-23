@@ -69,3 +69,28 @@ export const sessions = table('sessions', {
   data: json('data'),
   updatedAt: integer('updated_at').notNull(),
 });
+
+export const subscribers = table('subscribers', {
+  userId: integer('user_id').primaryKey(),
+  dailyDigest: boolean('daily_digest').default(true),
+  weeklyDigest: boolean('weekly_digest').default(true),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const eventReminders = table('event_reminders', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  eventId: integer('event_id').notNull(),
+  userId: integer('user_id').notNull(),
+  remindAt: integer('remind_at').notNull(),
+  sentAt: integer('sent_at'),
+  createdAt: integer('created_at').notNull(),
+}, (t) => ({
+  dueIdx: index('idx_reminders_due').on(t.sentAt, t.remindAt),
+  eventIdx: index('idx_reminders_event').on(t.eventId),
+}));
+
+export const digestLogs = table('digest_logs', {
+  digestKey: text('digest_key').primaryKey(),
+  sentAt: integer('sent_at').notNull(),
+});
