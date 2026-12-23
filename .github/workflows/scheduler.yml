@@ -27,9 +27,15 @@ jobs:
       - run: npm ci
       - name: Restore tgcloud credentials
         if: ${{ secrets.TGCLOUD_CREDENTIALS != '' }}
+        env:
+          CREDS: ${{ secrets.TGCLOUD_CREDENTIALS }}
+          STATE: ${{ secrets.TGCLOUD_STATE }}
         run: |
           mkdir -p .tgcloud
-          echo '${{ secrets.TGCLOUD_CREDENTIALS }}' > .tgcloud/credentials.json
+          printf '%s' "$CREDS" > .tgcloud/credentials
+          if [ -n "$STATE" ]; then
+            printf '%s' "$STATE" > .tgcloud/state.json
+          fi
       - name: Execute scheduled job on tgcloud
         run: |
           MODE="reminders"
