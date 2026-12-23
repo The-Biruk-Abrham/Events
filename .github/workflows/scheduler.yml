@@ -26,24 +26,31 @@ jobs:
           cache: 'npm'
       - run: npm ci
       - name: Restore tgcloud credentials
-        if: ${{ secrets.TGCLOUD_CREDENTIALS != '' }}
         env:
           CREDS: ${{ secrets.TGCLOUD_CREDENTIALS }}
           STATE: ${{ secrets.TGCLOUD_STATE }}
         run: |
+          if [ -z "$CREDS" ]; then
+            echo "TGCLOUD_CREDENTIALS secret is not set."
+            exit 1
+          fi
           mkdir -p .tgcloud
           printf '%s' "$CREDS" > .tgcloud/credentials
           if [ -n "$STATE" ]; then
             printf '%s' "$STATE" > .tgcloud/state.json
           fi
       - name: Execute scheduled job on tgcloud
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_MODE: ${{ github.event.inputs.mode }}
+          CRON_EXPR: ${{ github.event.schedule }}
         run: |
           MODE="reminders"
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            MODE="${{ github.event.inputs.mode }}"
-          elif [ "${{ github.event.schedule }}" = "0 5 * * *" ]; then
+          if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_MODE" ]; then
+            MODE="$INPUT_MODE"
+          elif [ "$CRON_EXPR" = "0 5 * * *" ]; then
             MODE="daily"
-          elif [ "${{ github.event.schedule }}" = "0 17 * * 0" ]; then
+          elif [ "$CRON_EXPR" = "0 17 * * 0" ]; then
             MODE="weekly"
           fi
           npx tgcloud run endpoints/runSchedule "{\"mode\":\"$MODE\"}"
