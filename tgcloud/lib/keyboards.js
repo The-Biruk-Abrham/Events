@@ -262,20 +262,20 @@ export const PRESET_LOCATIONS = [
 /**
  * Builds campus venue preset keyboard with an "Other" manual-entry option.
  */
-export function buildLocationPickerKeyboard(lang = 'en') {
+export function buildLocationPickerKeyboard(lang = 'en', { prefix = 'sub:loc', cancelCb = 'sub:x' } = {}) {
   return {
     inline_keyboard: [
-      [{ text: `🏛️ ${PRESET_LOCATIONS[0]}`, callback_data: 'sub:loc:0' }],
-      [{ text: `🟦 ${PRESET_LOCATIONS[1]}`, callback_data: 'sub:loc:1' }],
-      [{ text: `🟥 ${PRESET_LOCATIONS[2]}`, callback_data: 'sub:loc:2' }],
-      [{ text: `🎓 ${PRESET_LOCATIONS[3]}`, callback_data: 'sub:loc:3' }],
+      [{ text: `🏛️ ${PRESET_LOCATIONS[0]}`, callback_data: `${prefix}:0` }],
+      [{ text: `🟦 ${PRESET_LOCATIONS[1]}`, callback_data: `${prefix}:1` }],
+      [{ text: `🟥 ${PRESET_LOCATIONS[2]}`, callback_data: `${prefix}:2` }],
+      [{ text: `🎓 ${PRESET_LOCATIONS[3]}`, callback_data: `${prefix}:3` }],
       [
-        { text: `🏫 ${PRESET_LOCATIONS[4]}`, callback_data: 'sub:loc:4' },
-        { text: `🏫 ${PRESET_LOCATIONS[5]}`, callback_data: 'sub:loc:5' },
+        { text: `🏫 ${PRESET_LOCATIONS[4]}`, callback_data: `${prefix}:4` },
+        { text: `🏫 ${PRESET_LOCATIONS[5]}`, callback_data: `${prefix}:5` },
       ],
-      [{ text: `🎭 ${PRESET_LOCATIONS[6]}`, callback_data: 'sub:loc:6' }],
-      [{ text: t('submit.location_other_btn', lang), callback_data: 'sub:loc:other' }],
-      [{ text: t('common.cancel', lang), callback_data: 'sub:x' }],
+      [{ text: `🎭 ${PRESET_LOCATIONS[6]}`, callback_data: `${prefix}:6` }],
+      [{ text: t('submit.location_other_btn', lang), callback_data: `${prefix}:other` }],
+      [{ text: t('common.cancel', lang), callback_data: cancelCb }],
     ],
   };
 }

@@ -1035,4 +1035,60 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     assert.equal(r3.out.daily, undefined);
     assert.equal(r3.out.weekly, undefined);
   });
+
+  it('19. Rep and Admin edits use button-based Location presets and inline Date/Time Picker', async () => {
+    const ADMIN_ID = 8888;
+    const now = Math.floor(Date.now() / 1000);
+    state.tables.admins.push({ telegramId: ADMIN_ID, name: 'Mod Alice', permissionLevel: 'moderator', isActive: true });
+    state.tables.events.push({
+      id: 2,
+      title: 'Button Edit Event',
+      status: 'approved',
+      clubId: 1,
+      location: 'Old Hall',
+      startDatetime: now + 86400,
+      rawContent: { submitter_telegram_id: 5001, media_type: 'text', caption: 'Details' },
+    });
+
+    // 1) Rep location edit shows preset buttons and tapping rep:loc:2 submits pending_edit
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(5001, 'rep:ef:l:2'), {});
+    const repLocEdit = state.apiCalls.find((c) => c.method === 'editMessageText');
+    const repLocCbs = repLocEdit.params.reply_markup.inline_keyboard.flat().map((b) => b.callback_data);
+    assert.ok(repLocCbs.includes('rep:loc:2'));
+    assert.ok(repLocCbs.includes('rep:loc:other'));
+
+    await handleCallbackQueryUpdate(makeQuery(5001, 'rep:loc:2'), {});
+    assert.equal(state.tables.events.find((e) => e.id === 2).rawContent.pending_edit.fields.location, 'Red Carpet');
+
+    // 2) Rep date edit opens DatePicker (PICK_DATE) and picking date+hour+minute submits pending_edit
+    await handleCallbackQueryUpdate(makeQuery(5001, 'rep:ef:d:2'), {});
+    const repDpSess = state.tables.sessions.find((s) => s.userId === 5001);
+    assert.equal(repDpSess.state, SUBMISSION_STATES.PICK_DATE);
+    assert.equal(repDpSess.data.edit_target, 'rep');
+    const nonce = repDpSess.data.picker_nonce;
+
+    const { getAddisComponents } = await import('../tgcloud/lib/time.js');
+    const tc = getAddisComponents(now + 86400);
+    const tomorrowStr = `${tc.year}-${String(tc.month).padStart(2, '0')}-${String(tc.date).padStart(2, '0')}`;
+    await handleCallbackQueryUpdate(makeQuery(5001, `dp:d:${tomorrowStr}:${nonce}`), {});
+    await handleCallbackQueryUpdate(makeQuery(5001, `dp:h:14:${nonce}`), {});
+    await handleCallbackQueryUpdate(makeQuery(5001, `dp:min:30:${nonce}`), {});
+    assert.ok(state.tables.events.find((e) => e.id === 2).rawContent.pending_edit.fields.startDatetime > now);
+
+    // 3) Admin location edit uses adm:loc:* buttons and updates immediately
+    await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, 'adm:ef:l:2'), {});
+    await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, 'adm:loc:4'), {});
+    assert.equal(state.tables.events.find((e) => e.id === 2).location, 'LT 47');
+
+    // 4) Admin date edit opens DatePicker and updates immediately
+    await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, 'adm:ef:d:2'), {});
+    const admSess = state.tables.sessions.find((s) => s.userId === ADMIN_ID);
+    assert.equal(admSess.state, SUBMISSION_STATES.PICK_DATE);
+    const admNonce = admSess.data.picker_nonce;
+    await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, `dp:d:${tomorrowStr}:${admNonce}`), {});
+    await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, `dp:h:16:${admNonce}`), {});
+    await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, `dp:min:00:${admNonce}`), {});
+    assert.ok(state.tables.events.find((e) => e.id === 2).startDatetime > now);
+  });
 });

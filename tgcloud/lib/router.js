@@ -242,10 +242,82 @@ async function openDatePicker(userId, draft, { target = 'start', editQuery = nul
   }
 }
 
+async function submitRepEditUpdates(userId, user, eventId, updates, changeSummary, { editQuery = null, chatId = null } = {}) {
+  try {
+    const updatedEv = await requestRepEdit(userId, eventId, updates);
+    await clearSession(userId);
+
+    if (isConfigured(ADMIN_GROUP_ID)) {
+      const repName = user?.first_name || user?.username || `ID ${userId}`;
+      const cardText = t('admin.rep_edit_card', 'en', {
+        repName: safeEscape(repName),
+        title: safeEscape(updatedEv.title),
+        club: safeEscape(updatedEv.club_name || updatedEv.custom_club || 'Organizer'),
+        changes: changeSummary,
+      });
+      await api.sendMessage({
+        chat_id: ADMIN_GROUP_ID,
+        text: cardText,
+        parse_mode: 'Markdown',
+        reply_markup: buildAdminRepEditApprovalKeyboard(updatedEv.id),
+      });
+    }
+
+    const doneText = t('rep.edit_submitted_dm', 'en', { title: safeEscape(updatedEv.title) });
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, doneText, MAIN_MENU_KB);
+    } else if (chatId) {
+      await api.sendMessage({ chat_id: chatId, text: doneText, parse_mode: 'Markdown', reply_markup: MAIN_MENU_KB });
+    }
+  } catch (err) {
+    await clearSession(userId);
+    const errText = formatUserError(err);
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, errText, MAIN_MENU_KB);
+    } else if (chatId) {
+      await api.sendMessage({ chat_id: chatId, text: errText, reply_markup: MAIN_MENU_KB });
+    }
+  }
+}
+
+async function submitAdminEditUpdates(userId, eventId, fieldName, updates, { editQuery = null, chatId = null } = {}) {
+  try {
+    const updatedEvent = await updateEventFields(userId, eventId, updates);
+    await clearSession(userId);
+
+    if (updatedEvent.channelMessageId && CHANNEL_ID) {
+      const raw = updatedEvent.raw_content || updatedEvent.rawContent || {};
+      await updateChannelMessageInPlace({
+        api,
+        event: updatedEvent,
+        channelId: CHANNEL_ID,
+        messageId: updatedEvent.channelMessageId,
+        extraMessageId: raw.channel_extra_message_id,
+      });
+    }
+    try { await notifyEventWatchers({ api, event: updatedEvent, kind: 'updated' }); } catch (e) {}
+
+    const doneText = t('admin.edit_updated_success', 'en', { fieldName });
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, doneText, MAIN_MENU_KB);
+    } else if (chatId) {
+      await api.sendMessage({ chat_id: chatId, text: doneText, parse_mode: 'Markdown', reply_markup: MAIN_MENU_KB });
+    }
+  } catch (err) {
+    await clearSession(userId);
+    const errText = formatUserError(err);
+    if (editQuery) {
+      await safeEditQueryMessage(editQuery, errText, MAIN_MENU_KB);
+    } else if (chatId) {
+      await api.sendMessage({ chat_id: chatId, text: errText, reply_markup: MAIN_MENU_KB });
+    }
+  }
+}
+
 /**
  * Transitions session and UI after a date/time or end duration is finalized.
  */
-async function handleFinalizedDateTime(userId, res, originalDraft, { editQuery = null, chatId = null } = {}) {
+async function handleFinalizedDateTime(userId, res, originalDraft, { editQuery = null, chatId = null, user = null } = {}) {
   if (res.error === 'end_before_start') {
     const errText = t('dp.end_before_start', 'en', {
       startConfirm: safeEscape(formatPickerConfirmation(originalDraft.start_datetime)),
@@ -267,6 +339,24 @@ async function handleFinalizedDateTime(userId, res, originalDraft, { editQuery =
       await api.sendMessage({ chat_id: chatId, text: errText, parse_mode: 'Markdown' });
     }
     await openDatePicker(userId, originalDraft, { target: 'deadline', chatId });
+    return;
+  }
+
+  if (res.draft?.edit_target === 'rep') {
+    const isDl = res.draft.edit_field === 'deadline';
+    const pickedSec = isDl ? res.draft.deadline_datetime : res.draft.start_datetime;
+    const updates = isDl ? { deadlineDatetime: pickedSec } : { startDatetime: pickedSec };
+    const label = isDl ? 'Deadline' : 'Date/Time';
+    const changeSummary = `• *${label}:* ${formatPreviewDateTime(pickedSec)}`;
+    await submitRepEditUpdates(userId, user || { id: userId }, res.draft.edit_event_id, updates, changeSummary, { editQuery, chatId });
+    return;
+  }
+
+  if (res.draft?.edit_target === 'adm') {
+    const isDl = res.draft.edit_field === 'deadline';
+    const pickedSec = isDl ? res.draft.deadline_datetime : res.draft.start_datetime;
+    const updates = isDl ? { deadlineDatetime: pickedSec } : { startDatetime: pickedSec };
+    await submitAdminEditUpdates(userId, res.draft.edit_event_id, res.draft.edit_field, updates, { editQuery, chatId });
     return;
   }
 
@@ -1865,7 +1955,7 @@ export async function handleMessageUpdate(message, ctx) {
         await api.sendMessage({ chat_id: chatId, text: t('dp.expired', 'en'), parse_mode: 'Markdown' });
         return;
       }
-      await handleFinalizedDateTime(userId, res, data, { chatId });
+      await handleFinalizedDateTime(userId, res, data, { chatId, user });
       return;
     }
 
@@ -3104,7 +3194,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       const parsedD = parseDateStr(draft.picker_date) || getAddisComponents(nowSec());
       const eodSec = addisToUnixSec(parsedD.year, parsedD.month, parsedD.date, 23, 59);
       const res = finalizePickedDateTime(draft, eodSec);
-      await handleFinalizedDateTime(userId, res, draft, { editQuery: query });
+      await handleFinalizedDateTime(userId, res, draft, { editQuery: query, user });
       return;
     }
 
@@ -3197,7 +3287,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       await ack();
       const unixSec = addisToUnixSec(parsedD.year, parsedD.month, parsedD.date, hour, minute);
       const res = finalizePickedDateTime(draft, unixSec);
-      await handleFinalizedDateTime(userId, res, draft, { editQuery: query });
+      await handleFinalizedDateTime(userId, res, draft, { editQuery: query, user });
       return;
     }
 
@@ -3212,7 +3302,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
         return;
       }
       const res = applyEndDuration(draft, durVal);
-      await handleFinalizedDateTime(userId, res, draft, { editQuery: query });
+      await handleFinalizedDateTime(userId, res, draft, { editQuery: query, user });
       return;
     }
 
@@ -3249,17 +3339,60 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       }
       const fieldMap = { t: 'title', d: 'date', l: 'location', lk: 'link', dl: 'deadline' };
       const fieldName = fieldMap[fieldCode] || 'title';
+
+      if (fieldCode === 'l') {
+        await setSession(userId, REP_STATES.EDIT_INPUT, { event_id: eventId, field: 'location' });
+        await safeEditQueryMessage(
+          query,
+          t('submit.step_location_prompt', 'en'),
+          buildLocationPickerKeyboard('en', { prefix: 'rep:loc', cancelCb: `rep:ef:x:${eventId}` })
+        );
+        return;
+      }
+
+      if (fieldCode === 'd' || fieldCode === 'dl') {
+        await openDatePicker(
+          userId,
+          { edit_target: 'rep', edit_event_id: eventId, edit_field: fieldName },
+          { target: fieldCode === 'dl' ? 'deadline' : 'start', editQuery: query }
+        );
+        return;
+      }
+
       await setSession(userId, REP_STATES.EDIT_INPUT, { event_id: eventId, field: fieldName });
-      const hint = fieldName === 'date'
-        ? '\n_(Format: DD/MM/YYYY HH:MM, Addis Ababa time)_'
-        : (fieldName === 'link'
-          ? '\n_(Send an http/https URL, or "none" to remove)_'
-          : (fieldName === 'deadline' ? '\n_(Send DD/MM/YYYY HH:MM, or "none" to remove)_' : ''));
+      const hint = fieldName === 'link'
+        ? '\n_(Send an http/https URL, or "none" to remove)_'
+        : '';
       await safeEditQueryMessage(
         query,
         t('rep.edit_input_prompt', 'en', { fieldName }) + hint,
         { inline_keyboard: [[{ text: t('common.cancel', 'en'), callback_data: `rep:ef:x:${eventId}` }]] }
       );
+      return;
+    }
+
+    if (data.startsWith('rep:loc:')) {
+      const session = await getSession(userId);
+      if (!session || session.state !== REP_STATES.EDIT_INPUT || session.data?.field !== 'location') {
+        await safeEditQueryMessage(query, t('dp.expired', 'en'), MAIN_MENU_KB);
+        return;
+      }
+      const eventId = session.data.event_id;
+      const choice = data.split(':')[2];
+      if (choice === 'other') {
+        await safeEditQueryMessage(
+          query,
+          t('submit.step_location_manual', 'en'),
+          { inline_keyboard: [[{ text: t('common.cancel', 'en'), callback_data: `rep:ef:x:${eventId}` }]] }
+        );
+        return;
+      }
+      const preset = PRESET_LOCATIONS[parseInt(choice, 10)];
+      if (!preset) {
+        await safeEditQueryMessage(query, t('dp.expired', 'en'), MAIN_MENU_KB);
+        return;
+      }
+      await submitRepEditUpdates(userId, user, eventId, { location: preset }, `• *Location:* ${safeEscape(preset)}`, { editQuery: query });
       return;
     }
   }
@@ -3600,6 +3733,25 @@ export async function handleCallbackQueryUpdate(query, ctx) {
       };
       const fieldName = fieldMap[fieldCode] || 'title';
 
+      if (fieldCode === 'l') {
+        await setSession(userId, ADMIN_STATES.EDIT_INPUT, { event_id: eventId, field: 'location' });
+        await safeEditQueryMessage(
+          query,
+          t('submit.step_location_prompt', 'en'),
+          buildLocationPickerKeyboard('en', { prefix: 'adm:loc', cancelCb: `adm:ef:x:${eventId}` })
+        );
+        return;
+      }
+
+      if (fieldCode === 'd' || fieldCode === 'dl') {
+        await openDatePicker(
+          userId,
+          { edit_target: 'adm', edit_event_id: eventId, edit_field: fieldName },
+          { target: fieldCode === 'dl' ? 'deadline' : 'start', editQuery: query }
+        );
+        return;
+      }
+
       await setSession(userId, ADMIN_STATES.EDIT_INPUT, {
         event_id: eventId,
         field: fieldName,
@@ -3607,7 +3759,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
 
       const hint = fieldName === 'link'
         ? '\n_(Send an http/https URL, or "none" to remove)_'
-        : (fieldName === 'deadline' ? '\n_(Send DD/MM/YYYY HH:MM, or "none" to remove)_' : '');
+        : '';
       await api.sendMessage({
         chat_id: chatId,
         text: t('admin.edit_input_prompt', 'en', { fieldName }) + hint,
@@ -3616,6 +3768,32 @@ export async function handleCallbackQueryUpdate(query, ctx) {
           inline_keyboard: [[{ text: t('common.cancel', 'en'), callback_data: `adm:ef:x:${eventId}` }]],
         },
       });
+      return;
+    }
+
+    if (data.startsWith('adm:loc:')) {
+      await ack();
+      const session = await getSession(userId);
+      if (!session || session.state !== ADMIN_STATES.EDIT_INPUT || session.data?.field !== 'location') {
+        await safeEditQueryMessage(query, t('dp.expired', 'en'), MAIN_MENU_KB);
+        return;
+      }
+      const eventId = session.data.event_id;
+      const choice = data.split(':')[2];
+      if (choice === 'other') {
+        await safeEditQueryMessage(
+          query,
+          t('submit.step_location_manual', 'en'),
+          { inline_keyboard: [[{ text: t('common.cancel', 'en'), callback_data: `adm:ef:x:${eventId}` }]] }
+        );
+        return;
+      }
+      const preset = PRESET_LOCATIONS[parseInt(choice, 10)];
+      if (!preset) {
+        await safeEditQueryMessage(query, t('dp.expired', 'en'), MAIN_MENU_KB);
+        return;
+      }
+      await submitAdminEditUpdates(userId, eventId, 'location', { location: preset }, { editQuery: query });
       return;
     }
 
