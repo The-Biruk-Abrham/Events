@@ -2,18 +2,15 @@ name: Scheduled Digests & Event Reminders
 
 on:
   schedule:
-    # Every 15 minutes: process due "Notify Me" reminders
-    - cron: '*/15 * * * *'
-    # Daily at 05:00 UTC (8:00 AM EAT / 2:00 LT): Daily Today's Events digest
-    - cron: '0 5 * * *'
-    # Sunday at 17:00 UTC (8:00 PM EAT / 2:00 LT): Weekly Schedule digest
-    - cron: '0 17 * * 0'
+    # Off-peak minutes (7, 22, 37, 52) to avoid :00 UTC GitHub Actions queue congestion.
+    # runSchedule "auto" handles due reminders every 15 min + 2:00 LT daily & Sun 2:00 LT weekly digests.
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
     inputs:
       mode:
-        description: 'Job mode: reminders | daily | weekly | all'
+        description: 'Job mode: auto | reminders | daily | weekly | all'
         required: true
-        default: 'all'
+        default: 'auto'
 
 jobs:
   run-schedule:
@@ -43,14 +40,9 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_MODE: ${{ github.event.inputs.mode }}
-          CRON_EXPR: ${{ github.event.schedule }}
         run: |
-          MODE="reminders"
+          MODE="auto"
           if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ -n "$INPUT_MODE" ]; then
             MODE="$INPUT_MODE"
-          elif [ "$CRON_EXPR" = "0 5 * * *" ]; then
-            MODE="daily"
-          elif [ "$CRON_EXPR" = "0 17 * * 0" ]; then
-            MODE="weekly"
           fi
           npx tgcloud run endpoints/runSchedule "{\"mode\":\"$MODE\"}"

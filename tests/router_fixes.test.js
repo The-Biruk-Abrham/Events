@@ -945,7 +945,8 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
   });
 
   it('17. Supports Digest subscriptions, Daily/Weekly digest idempotency, Notify Me reminders, and watcher change alerts', async () => {
-    const now = Math.floor(Date.now() / 1000);
+    const realNow = Math.floor(Date.now() / 1000);
+    const { getTodayRange } = await import('../tgcloud/lib/time.js');
     const { runDailyDigest, runWeeklyDigest, processDueReminders, notifyEventWatchers } = await import('../tgcloud/lib/digest.js');
     const { CHANNEL_ID } = await import('../tgcloud/lib/config.js');
 
@@ -957,7 +958,9 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     assert.equal(sub.dailyDigest, true);
     assert.equal(sub.weeklyDigest, true);
 
-    // 2) Add an upcoming event today (+2h) and set Notify Me
+    // 2) Add an upcoming event (+2h from realNow) and set Notify Me
+    const evStart = realNow + 7200;
+    const evDayRef = getTodayRange(evStart).start + 6 * 3600;
     state.tables.events.push({
       id: 30,
       title: 'Tech Talk Today',
@@ -965,7 +968,7 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
       status: 'approved',
       clubId: 1,
       location: 'Red Carpet',
-      startDatetime: now + 7200,
+      startDatetime: evStart,
       rawContent: { submitter_telegram_id: 5001, caption: 'Join us' },
     });
 
@@ -976,22 +979,22 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     // 3) Daily & Weekly digests send to channel + subscribers and respect idempotency
     state.apiCalls.length = 0;
     const { api } = await import('sdk');
-    const d1 = await runDailyDigest({ api, channelId: CHANNEL_ID, referenceSec: now });
+    const d1 = await runDailyDigest({ api, channelId: CHANNEL_ID, referenceSec: evDayRef });
     assert.equal(d1.skipped, false);
     assert.equal(d1.dmSent, 1);
     assert.ok(state.apiCalls.some((c) => c.method === 'sendMessage' && c.params.chat_id === CHANNEL_ID));
 
-    const d2 = await runDailyDigest({ api, channelId: CHANNEL_ID, referenceSec: now });
+    const d2 = await runDailyDigest({ api, channelId: CHANNEL_ID, referenceSec: evDayRef });
     assert.equal(d2.skipped, true);
     assert.equal(d2.reason, 'already_sent');
 
-    const w1 = await runWeeklyDigest({ api, channelId: CHANNEL_ID, referenceSec: now });
+    const w1 = await runWeeklyDigest({ api, channelId: CHANNEL_ID, referenceSec: evDayRef });
     assert.equal(w1.skipped, false);
     assert.equal(w1.dmSent, 1);
 
     // 4) Due reminders fire when remindAt <= checkSec and mark sentAt
     state.apiCalls.length = 0;
-    const remRes = await processDueReminders({ api, referenceSec: now + 4000 });
+    const remRes = await processDueReminders({ api, referenceSec: realNow + 4000 });
     assert.equal(remRes.sentCount, 1);
     assert.ok(state.tables.event_reminders[0].sentAt !== null);
 
@@ -1000,5 +1003,36 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     const alertCount = await notifyEventWatchers({ api, event: { id: 30, title: 'Tech Talk Today' }, kind: 'updated' });
     assert.equal(alertCount, 1);
     assert.ok(state.apiCalls.some((c) => c.method === 'sendMessage' && c.params.chat_id === 9991 && /Event Updated/i.test(c.params.text)));
+  });
+
+  it('18. runSchedule auto mode respects Addis Ababa time windows for Daily (8-12 EAT) and Sunday Weekly (20-24 EAT)', async () => {
+    const { default: runSchedule } = await import('../tgcloud/endpoints/runSchedule.js');
+    const { parseEventDateTimeInput } = await import('../tgcloud/lib/time.js');
+
+    const sunMorning = parseEventDateTimeInput('27/12/2026 08:07'); // Sunday 8:07 AM EAT (2:07 LT)
+    const sunNight = parseEventDateTimeInput('27/12/2026 20:07');   // Sunday 8:07 PM EAT (2:07 LT night)
+    const monAfternoon = parseEventDateTimeInput('28/12/2026 16:51'); // Monday 4:51 PM EAT
+
+    state.tables.events.push({
+      id: 40,
+      title: 'Sunday Event',
+      programType: 'event',
+      status: 'approved',
+      clubId: 1,
+      startDatetime: sunMorning + 3600,
+      rawContent: {},
+    });
+
+    const r1 = await runSchedule({ mode: 'auto', referenceSec: sunMorning });
+    assert.ok(r1.out.daily);
+    assert.equal(r1.out.weekly, undefined);
+
+    const r2 = await runSchedule({ mode: 'auto', referenceSec: sunNight });
+    assert.equal(r2.out.daily, undefined);
+    assert.ok(r2.out.weekly);
+
+    const r3 = await runSchedule({ mode: 'auto', referenceSec: monAfternoon });
+    assert.equal(r3.out.daily, undefined);
+    assert.equal(r3.out.weekly, undefined);
   });
 });
