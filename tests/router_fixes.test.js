@@ -998,11 +998,18 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     assert.equal(remRes.sentCount, 1);
     assert.ok(state.tables.event_reminders[0].sentAt !== null);
 
-    // 5) Watcher alert on event update
+    // 5) Watcher alert on event update includes before/after diff
     state.apiCalls.length = 0;
-    const alertCount = await notifyEventWatchers({ api, event: { id: 30, title: 'Tech Talk Today' }, kind: 'updated' });
+    const alertCount = await notifyEventWatchers({
+      api,
+      previousEvent: { id: 30, title: 'Tech Talk Today', location: 'Old Hall' },
+      event: { id: 30, title: 'Tech Talk Today', location: 'Red Carpet' },
+      kind: 'updated',
+    });
     assert.equal(alertCount, 1);
-    assert.ok(state.apiCalls.some((c) => c.method === 'sendMessage' && c.params.chat_id === 9991 && /Event Updated/i.test(c.params.text)));
+    const alertMsg = state.apiCalls.find((c) => c.method === 'sendMessage' && c.params.chat_id === 9991);
+    assert.match(alertMsg.params.text, /Event Updated/i);
+    assert.match(alertMsg.params.text, /changed from <i>Old Hall<\/i> to <b>Red Carpet<\/b>/i);
   });
 
   it('18. runSchedule auto mode respects Addis Ababa time windows for Daily (8-12 EAT) and Sunday Weekly (20-24 EAT)', async () => {

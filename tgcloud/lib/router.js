@@ -282,6 +282,7 @@ async function submitRepEditUpdates(userId, user, eventId, updates, changeSummar
 
 async function submitAdminEditUpdates(userId, eventId, fieldName, updates, { editQuery = null, chatId = null } = {}) {
   try {
+    const prevEvent = await getEventById(eventId);
     const updatedEvent = await updateEventFields(userId, eventId, updates);
     await clearSession(userId);
 
@@ -295,7 +296,7 @@ async function submitAdminEditUpdates(userId, eventId, fieldName, updates, { edi
         extraMessageId: raw.channel_extra_message_id,
       });
     }
-    try { await notifyEventWatchers({ api, event: updatedEvent, kind: 'updated' }); } catch (e) {}
+    try { await notifyEventWatchers({ api, event: updatedEvent, previousEvent: prevEvent, kind: 'updated' }); } catch (e) {}
 
     const doneText = t('admin.edit_updated_success', 'en', { fieldName });
     if (editQuery) {
@@ -3415,6 +3416,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     if (data.startsWith('adm:eapp:')) {
       const eventId = parseInt(data.split(':')[2], 10);
       try {
+        const prevEvent = await getEventById(eventId);
         const { updated, requestedBy } = await approveRepEdit(userId, eventId);
         await ack();
         if (updated.channelMessageId && CHANNEL_ID) {
@@ -3427,7 +3429,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
             extraMessageId: rawUp.channel_extra_message_id,
           });
         }
-        try { await notifyEventWatchers({ api, event: updated, kind: 'updated' }); } catch (e) {}
+        try { await notifyEventWatchers({ api, event: updated, previousEvent: prevEvent, kind: 'updated' }); } catch (e) {}
         const adminName = user.first_name || user.username || String(userId);
         await safeEditQueryMessage(
           query,

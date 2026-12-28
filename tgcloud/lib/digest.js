@@ -165,17 +165,80 @@ export async function processDueReminders({ api, referenceSec = nowSec() }) {
 }
 
 /**
+ * Builds human-readable "changed from X to Y" lines comparing previousEvent and event.
+ */
+function buildEventDiffLines(prev, next) {
+  if (!prev || !next) return [];
+  const diffs = [];
+
+  const prevTitle = (prev.title || '').trim();
+  const nextTitle = (next.title || '').trim();
+  if (prevTitle !== nextTitle && nextTitle) {
+    diffs.push(`• <b>Title:</b> changed from <i>${escapeHtml(prevTitle || 'None')}</i> to <b>${escapeHtml(nextTitle)}</b>`);
+  }
+
+  const prevLoc = (prev.location || '').trim();
+  const nextLoc = (next.location || '').trim();
+  if (prevLoc !== nextLoc) {
+    diffs.push(`• <b>Location:</b> changed from <i>${escapeHtml(prevLoc || 'None')}</i> to <b>${escapeHtml(nextLoc || 'None')}</b>`);
+  }
+
+  const prevStart = prev.startDatetime ?? prev.start_datetime ?? null;
+  const nextStart = next.startDatetime ?? next.start_datetime ?? null;
+  if (prevStart !== nextStart && nextStart) {
+    const fromStr = prevStart ? formatPreviewDateTime(prevStart) : 'TBD';
+    const toStr = formatPreviewDateTime(nextStart);
+    diffs.push(`• <b>Date/Time:</b> changed from <i>${escapeHtml(fromStr)}</i> to <b>${escapeHtml(toStr)}</b>`);
+  }
+
+  const prevDl = prev.deadlineDatetime ?? prev.deadline_datetime ?? null;
+  const nextDl = next.deadlineDatetime ?? next.deadline_datetime ?? null;
+  if (prevDl !== nextDl) {
+    const fromStr = prevDl ? formatPreviewDateTime(prevDl) : 'None';
+    const toStr = nextDl ? formatPreviewDateTime(nextDl) : 'Removed';
+    diffs.push(`• <b>Deadline:</b> changed from <i>${escapeHtml(fromStr)}</i> to <b>${escapeHtml(toStr)}</b>`);
+  }
+
+  const prevLink = (prev.linkUrl ?? prev.link_url ?? '').trim();
+  const nextLink = (next.linkUrl ?? next.link_url ?? '').trim();
+  if (prevLink !== nextLink) {
+    diffs.push(`• <b>Link:</b> changed from <i>${escapeHtml(prevLink || 'None')}</i> to <b>${escapeHtml(nextLink || 'Removed')}</b>`);
+  }
+
+  const prevCat = (prev.category_name || prev.categoryName || '').trim();
+  const nextCat = (next.category_name || next.categoryName || '').trim();
+  if (prevCat && nextCat && prevCat !== nextCat) {
+    diffs.push(`• <b>Category:</b> changed from <i>${escapeHtml(prevCat)}</i> to <b>${escapeHtml(nextCat)}</b>`);
+  }
+
+  const prevClub = (prev.club_name || prev.clubName || '').trim();
+  const nextClub = (next.club_name || next.clubName || '').trim();
+  if (prevClub && nextClub && prevClub !== nextClub) {
+    diffs.push(`• <b>Organizer:</b> changed from <i>${escapeHtml(prevClub)}</i> to <b>${escapeHtml(nextClub)}</b>`);
+  }
+
+  return diffs;
+}
+
+/**
  * Immediately alerts users who clicked Notify Me if an event is updated or cancelled.
  */
-export async function notifyEventWatchers({ api, event, kind = 'updated' }) {
+export async function notifyEventWatchers({ api, event, previousEvent = null, kind = 'updated' }) {
   if (!event || !event.id) return 0;
   const userIds = await getReminderUserIdsForEvent(event.id);
   if (userIds.length === 0) return 0;
 
   const titleEsc = escapeHtml(event.title || 'Event');
-  const text = kind === 'cancelled'
-    ? `🚫 <b>Event Cancelled: ${titleEsc}</b>\n\nAn event you set a reminder for has been cancelled/unpublished.`
-    : `✏️ <b>Event Updated: ${titleEsc}</b>\n\nDetails for an event you're watching were updated. Tap below to check the latest time/venue:`;
+  let text;
+  if (kind === 'cancelled') {
+    text = `🚫 <b>Event Cancelled: ${titleEsc}</b>\n\nAn event you set a reminder for has been cancelled/unpublished.`;
+  } else {
+    const diffLines = buildEventDiffLines(previousEvent, event);
+    const changesBlock = diffLines.length > 0
+      ? `\n\n<b>What changed:</b>\n${diffLines.join('\n')}`
+      : '\n\nDetails for an event you\'re watching were updated. Tap below to check the latest time/venue:';
+    text = `✏️ <b>Event Updated: ${titleEsc}</b>${changesBlock}`;
+  }
 
   const kb = kind === 'cancelled'
     ? { inline_keyboard: [[{ text: t('common.main_menu', 'en'), callback_data: 'btn:main_menu' }]] }
