@@ -10,16 +10,19 @@ let cachedBotUsername = undefined;
  * Resolves the bot's @username via api.getMe (cached per isolate) for channel deep-links.
  */
 export async function resolveBotUsername(api) {
-  if (cachedBotUsername !== undefined) {
-    return cachedBotUsername || '';
+  if (cachedBotUsername) {
+    return cachedBotUsername;
   }
   if (api && typeof api.getMe === 'function') {
     try {
       const me = await api.getMe();
-      cachedBotUsername = me?.username ? String(me.username).trim().replace(/^@/, '') : null;
-      return cachedBotUsername || '';
+      const username = me?.username ? String(me.username).trim().replace(/^@/, '') : '';
+      if (username) {
+        cachedBotUsername = username;
+        return cachedBotUsername;
+      }
     } catch (err) {
-      cachedBotUsername = null;
+      // Do not cache transient getMe errors so the next call can retry
     }
   }
   return '';
