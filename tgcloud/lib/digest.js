@@ -12,7 +12,7 @@ import {
   markDigestSent,
 } from './services/notifications.js';
 import { formatTodayEvents, formatWeekEvents, escapeHtml } from './formatters.js';
-import { resolveChannelLinkOpts } from './links.js';
+import { resolveChannelLinkOpts, resolveBotUsername } from './links.js';
 import { getAddisComponents, nowSec, formatPreviewDateTime } from './time.js';
 import { isConfigured } from './config.js';
 import { t } from './i18n.js';
@@ -42,6 +42,26 @@ async function safeSendHtml(api, chatId, text, replyMarkup = undefined) {
   }
 }
 
+async function resolveDigestLinkOpts(api) {
+  const [channelOpts, botUsername] = await Promise.all([
+    resolveChannelLinkOpts(api),
+    resolveBotUsername(api),
+  ]);
+  return { ...channelOpts, botUsername };
+}
+
+function appendDigestFooter(bodyHtml, remaining, moreLine, linkOpts) {
+  const parts = [bodyHtml];
+  if (remaining > 0) {
+    parts.push(`<i>${moreLine}</i>`);
+  }
+  if (linkOpts?.channelUsername) {
+    const clean = String(linkOpts.channelUsername).trim().replace(/^@/, '');
+    if (clean) parts.push(`@${escapeHtml(clean)}`);
+  }
+  return parts.join('\n\n');
+}
+
 export async function runDailyDigest({ api, channelId, force = false, referenceSec = nowSec() }) {
   const c = getAddisComponents(referenceSec);
   const digestKey = `daily:${c.year}-${String(c.month).padStart(2, '0')}-${String(c.date).padStart(2, '0')}`;
@@ -55,12 +75,15 @@ export async function runDailyDigest({ api, channelId, force = false, referenceS
     return { skipped: true, reason: 'no_events', digestKey };
   }
 
-  const linkOpts = await resolveChannelLinkOpts(api);
-  const { text: rawBodyHtml, pageEvents, startIdx, totalCount } = formatTodayEvents(todayEvents, 1, 8, 'en', referenceSec, linkOpts);
+  const linkOpts = await resolveDigestLinkOpts(api);
+  const { text: rawBodyHtml, pageEvents, startIdx, totalCount } = formatTodayEvents(todayEvents, 1, 25, 'en', referenceSec, linkOpts);
   const remaining = totalCount - pageEvents.length;
-  const bodyHtml = remaining > 0
-    ? `${rawBodyHtml}\n\n<i>…plus ${remaining} more — open /today in the bot to see all.</i>`
-    : rawBodyHtml;
+  const bodyHtml = appendDigestFooter(
+    rawBodyHtml,
+    remaining,
+    `…plus ${remaining} more — open /today in the bot to see all.`,
+    linkOpts
+  );
 
   let channelSent = false;
   if (isConfigured(channelId)) {
@@ -103,12 +126,15 @@ export async function runWeeklyDigest({ api, channelId, force = false, reference
     return { skipped: true, reason: 'no_events', digestKey };
   }
 
-  const linkOpts = await resolveChannelLinkOpts(api);
-  const { text: rawBodyHtml, pageEvents, startIdx, totalCount } = formatWeekEvents(weekEvents, 1, 10, 'en', referenceSec, linkOpts);
+  const linkOpts = await resolveDigestLinkOpts(api);
+  const { text: rawBodyHtml, pageEvents, startIdx, totalCount } = formatWeekEvents(weekEvents, 1, 30, 'en', referenceSec, linkOpts);
   const remaining = totalCount - pageEvents.length;
-  const bodyHtml = remaining > 0
-    ? `${rawBodyHtml}\n\n<i>…plus ${remaining} more — open /week in the bot to see all.</i>`
-    : rawBodyHtml;
+  const bodyHtml = appendDigestFooter(
+    rawBodyHtml,
+    remaining,
+    `…plus ${remaining} more — open /week in the bot to see all.`,
+    linkOpts
+  );
 
   let channelSent = false;
   if (isConfigured(channelId)) {
