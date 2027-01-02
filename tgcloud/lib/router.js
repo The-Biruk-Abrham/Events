@@ -984,8 +984,8 @@ export async function handleMessageUpdate(message, ctx) {
   if (text.startsWith('/start')) {
     await clearSession(userId);
     const startParts = text.split(/\s+/);
-    if (startParts[1] && startParts[1].startsWith('rem_')) {
-      const targetEvId = parseInt(startParts[1].slice(4), 10);
+    if (startParts[1] && (startParts[1].startsWith('rem_') || startParts[1].startsWith('ev_'))) {
+      const targetEvId = parseInt(startParts[1].replace(/^(rem_|ev_)/, ''), 10);
       if (targetEvId) {
         const ev = await getEventById(targetEvId);
         if (ev && ev.status === 'approved') {
@@ -2591,7 +2591,10 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     const eventId = parseInt(data.split(':')[2], 10);
     try {
       const res = await toggleEventReminder(userId, eventId);
-      await ack(t(res.active ? 'events.notify_added' : 'events.notify_removed', 'en'), true);
+      const notifyKey = !res.active
+        ? 'events.notify_removed'
+        : (res.isImminent ? 'events.notify_added_imminent' : 'events.notify_added');
+      await ack(t(notifyKey, 'en'), true);
       const ev = await getEventById(eventId);
       if (ev) {
         const card = formatSingleEvent(ev);
