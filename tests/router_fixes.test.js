@@ -1176,4 +1176,59 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     assert.match(digMsg.params.text, /https:\/\/t\.me\/AASTU_Events_Bot\?start=ev_100/);
     assert.match(digMsg.params.text, /plus 2 more/i);
   });
+
+  it('21. Attaches buttons under album posts, shows imminent reminder toast, and handles /start ev_<id>', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const { broadcastEventToChannel } = await import('../tgcloud/lib/broadcast.js');
+    const { resetBotUsernameCache } = await import('../tgcloud/lib/links.js');
+    resetBotUsernameCache();
+
+    // 1) Album broadcast attaches Notify Me button on reply message
+    const albumApi = {
+      getMe: async () => ({ username: 'AASTU_Events_Bot' }),
+      sendMediaGroup: async (p) => { state.apiCalls.push({ method: 'sendMediaGroup', params: p }); return [{ message_id: 700 }, { message_id: 701 }]; },
+      sendMessage: async (p) => { state.apiCalls.push({ method: 'sendMessage', params: p }); return { message_id: 702 }; },
+    };
+    state.apiCalls.length = 0;
+    const albumRes = await broadcastEventToChannel({
+      api: albumApi,
+      channelId: -100123456,
+      event: {
+        id: 60,
+        title: 'Album Event',
+        startDatetime: now + 3600,
+        rawContent: { media_type: 'photo', file_ids: ['f1', 'f2'], caption: 'Two photos' },
+      },
+    });
+    assert.equal(albumRes.channelMessageId, 700);
+    assert.equal(albumRes.channelExtraMessageId, 702);
+    const replyCall = state.apiCalls.find((c) => c.method === 'sendMessage' && c.params.reply_to_message_id === 700);
+    assert.ok(replyCall, 'Should send reply carrying buttons under album');
+    assert.match(replyCall.params.reply_markup.inline_keyboard[0][0].url, /start=rem_60/);
+
+    // 2) Imminent reminder (<15 min) shows imminent feedback & /start ev_<id> opens card
+    state.tables.events.push({
+      id: 61,
+      title: 'Imminent Event',
+      programType: 'event',
+      status: 'approved',
+      clubId: 1,
+      startDatetime: now + 600,
+      rawContent: {},
+    });
+    state.apiCalls.length = 0;
+    await handleMessageUpdate({
+      message_id: 1,
+      from: { id: 9001, first_name: 'Stu' },
+      chat: { id: 9001, type: 'private' },
+      text: '/start ev_61',
+    }, {});
+    const evCard = state.apiCalls.find((c) => c.method === 'sendMessage' && String(c.params.text || '').includes('Imminent Event'));
+    assert.ok(evCard, '/start ev_61 should open single event card');
+
+    state.apiCalls.length = 0;
+    await handleCallbackQueryUpdate(makeQuery(9001, 'rem:t:61'), {});
+    const toast = state.apiCalls.find((c) => c.method === 'answerCallbackQuery');
+    assert.match(toast.params.text, /starts very soon/i);
+  });
 });
