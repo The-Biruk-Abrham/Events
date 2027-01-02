@@ -186,8 +186,9 @@ describe('Formatters and Localization', () => {
     const populatedRes = formatTodayEvents([sampleEvent], 1, 5, 'en', refSec);
     assert.equal(populatedRes.totalCount, 1);
     assert.equal(populatedRes.totalPages, 1);
-    assert.match(populatedRes.text, /📅 <b>Today · Sat 5 Sep · 1 event<\/b>/);
-    assert.match(populatedRes.text, /Robotics &amp; AI Expo 2026/);
+    assert.match(populatedRes.text, /📅 <b>\[Sat 5 Sep\] Today's Events \(1\)<\/b>/);
+    assert.match(populatedRes.text, /Tap any event below to jump to its post/);
+    assert.match(populatedRes.text, /- Robotics &amp; AI Expo 2026 · 5:00 PM/);
   });
 
   it('formats week events grouped by day skipping empty days and handles empty week', () => {
@@ -205,17 +206,18 @@ describe('Formatters and Localization', () => {
     };
 
     const weekRes = formatWeekEvents([sampleEvent, eventDay3], 1, 8, 'en', refSec);
-    assert.match(weekRes.text, /This Week · 5 Sep – 11 Sep · 2 events/);
-    assert.match(weekRes.text, /<b>Today<\/b>/);
-    assert.doesNotMatch(weekRes.text, /<b>Tomorrow<\/b>/);
-    assert.match(weekRes.text, /<b>Tue 8 Sep<\/b>/);
-    assert.match(weekRes.text, /Robotics &amp; AI Expo 2026/);
-    assert.match(weekRes.text, /Football Championship/);
+    assert.match(weekRes.text, /\[5 Sep – 11 Sep\] Upcoming Events \(2\)/);
+    assert.match(weekRes.text, /Tap any event below to jump to its post/);
+    assert.match(weekRes.text, /<u><b>Today<\/b><\/u>/);
+    assert.doesNotMatch(weekRes.text, /<u><b>Tomorrow<\/b><\/u>/);
+    assert.match(weekRes.text, /<u><b>Tue 8 Sep<\/b><\/u>/);
+    assert.match(weekRes.text, /- Robotics &amp; AI Expo 2026 · 5:00 PM/);
+    assert.match(weekRes.text, /- Football Championship · 4:00 PM/);
   });
 
   it('keeps every page under 4096 characters for a large number of long events', () => {
     const refSec = parseEventDateTimeInput('05/09/2026 08:00');
-    const manyEvents = Array.from({ length: 25 }, (_, i) => ({
+    const manyEvents = Array.from({ length: 60 }, (_, i) => ({
       ...sampleEvent,
       id: i + 1,
       title: `Long Campus Symposium Event #${i + 1} with Extra Details & Info`,
@@ -226,12 +228,24 @@ describe('Formatters and Localization', () => {
       },
     }));
 
-    const page1 = formatTodayEvents(manyEvents, 1, 25, 'en', refSec, { channelUsername: 'aastu_events', channelId: -1001 });
+    const page1 = formatTodayEvents(manyEvents, 1, 60, 'en', refSec, { channelUsername: 'aastu_events', channelId: -1001 });
     assert.ok(page1.totalPages > 1, 'Should split into multiple pages to stay under 4096');
     for (let p = 1; p <= page1.totalPages; p++) {
-      const res = formatTodayEvents(manyEvents, p, 25, 'en', refSec, { channelUsername: 'aastu_events', channelId: -1001 });
+      const res = formatTodayEvents(manyEvents, p, 60, 'en', refSec, { channelUsername: 'aastu_events', channelId: -1001 });
       assert.ok(res.text.length <= 4096, `Page ${p} exceeded 4096 chars (${res.text.length})`);
     }
+  });
+
+  it('formats compact clickable event links with channel URL and bot deep-link fallback', () => {
+    const refSec = parseEventDateTimeInput('05/09/2026 17:30');
+    const linked = { ...sampleEvent, id: 7, channelMessageId: 42, is_online: 1 };
+    const unlinked = { ...sampleEvent, id: 8, channelMessageId: null, channel_message_id: null };
+    const res = formatTodayEvents([linked, unlinked], 1, 20, 'en', refSec, {
+      channelUsername: 'aastu_events',
+      botUsername: 'AASTU_Events_Bot',
+    });
+    assert.match(res.text, /<a href="https:\/\/t\.me\/aastu_events\/42">Robotics &amp; AI Expo 2026<\/a> · 5:00 PM 🔴 🌐/);
+    assert.match(res.text, /<a href="https:\/\/t\.me\/AASTU_Events_Bot\?start=ev_8">Robotics &amp; AI Expo 2026<\/a> · 5:00 PM 🔴/);
   });
 
   it('formats forwarded channel post with untouched original caption and NO extra headers', () => {
