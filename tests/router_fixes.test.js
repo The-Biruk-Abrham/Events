@@ -1154,24 +1154,26 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     assert.equal(btns.length, 2);
     assert.equal(btns[1].url, 'https://t.me/AASTU_Events_Bot?start=rem_50');
 
-    // 3) Digest overflow (>8 events today) adds "...plus N more"
+    // 3) Digest overflow (>25 events today) adds "...plus N more" and clickable links
     const { getTodayRange } = await import('../tgcloud/lib/time.js');
     const { runDailyDigest } = await import('../tgcloud/lib/digest.js');
     const { start: todayStart } = getTodayRange(now);
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 27; i++) {
       state.tables.events.push({
         id: 100 + i,
         title: `Overflow Event ${i + 1}`,
         programType: 'event',
         status: 'approved',
         clubId: 1,
-        startDatetime: todayStart + (10 + i) * 1800,
+        startDatetime: todayStart + (10 + i) * 900,
         rawContent: {},
       });
     }
     state.apiCalls.length = 0;
     await runDailyDigest({ api: fakeApi, channelId: -100123456, force: true, referenceSec: todayStart + 3600 });
     const digMsg = state.apiCalls.find((c) => c.method === 'sendMessage' && c.params.chat_id === -100123456);
+    assert.match(digMsg.params.text, /Tap any event below to jump to its post/i);
+    assert.match(digMsg.params.text, /https:\/\/t\.me\/AASTU_Events_Bot\?start=ev_100/);
     assert.match(digMsg.params.text, /plus 2 more/i);
   });
 });

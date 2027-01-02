@@ -8,6 +8,7 @@ import {
   nowSec,
   getAddisComponents,
   formatDateFull,
+  formatTime12,
   formatTimeRange,
   getTodayRange,
   getWeekRange,
@@ -397,13 +398,44 @@ function paginateFormattedItems({
 }
 
 /**
- * Formats today's events list in HTML with dynamic <= 4096 pagination.
+ * Formats a single compact clickable line for Today/Week lists and digests:
+ * `- <a href="postUrl">Title</a> · 3:00 PM` (falls back to bot deep-link if no channel post).
+ */
+export function formatCompactEventLine(
+  ev,
+  { referenceSec = nowSec(), linkOpts = undefined } = {}
+) {
+  const title = escapeHtml(ev.title || 'Untitled Event');
+  let postUrl = buildChannelPostUrl(ev, linkOpts);
+  if (!postUrl && linkOpts?.botUsername && ev.id) {
+    const cleanBot = String(linkOpts.botUsername).trim().replace(/^@/, '');
+    if (cleanBot) {
+      postUrl = `https://t.me/${cleanBot}?start=ev_${ev.id}`;
+    }
+  }
+
+  const titleHtml = postUrl ? `<a href="${escapeHtml(postUrl)}">${title}</a>` : title;
+  const startSec = ev.start_datetime ?? ev.startDatetime;
+  const endSec = ev.end_datetime ?? ev.endDatetime;
+  let timeHint = '';
+  if (startSec) {
+    const sc = getAddisComponents(startSec);
+    const timeStr = formatTime12(sc.hours, sc.minutes);
+    const isLive = startSec <= referenceSec && (endSec ? referenceSec < endSec : false);
+    timeHint = isLive ? ` · ${escapeHtml(timeStr)} 🔴` : ` · ${escapeHtml(timeStr)}`;
+  }
+  const onlineHint = (ev.isOnline ?? ev.is_online) ? ' 🌐' : '';
+  return `- ${titleHtml}${timeHint}${onlineHint}`;
+}
+
+/**
+ * Formats today's events list in HTML with compact clickable lines and <= 4096 pagination.
  * Returns { text, totalPages, totalCount, pageEvents, startIdx }
  */
 export function formatTodayEvents(
   events,
   page = 1,
-  pageSize = 5,
+  pageSize = 20,
   lang = 'en',
   referenceSec = nowSec(),
   linkOpts = undefined
@@ -426,15 +458,15 @@ export function formatTodayEvents(
   }
 
   const header = t('events.today_header', lang, { dateLabel, count: totalCount });
-  const cards = sorted.map((ev, idx) =>
-    formatEventCard(ev, { referenceSec, showDate: false, showStatus: true, index: idx + 1, lang, linkOpts })
+  const lines = sorted.map((ev) =>
+    formatCompactEventLine(ev, { referenceSec, lang, linkOpts })
   );
 
   return paginateFormattedItems({
     header,
     items: sorted,
-    itemStrings: cards,
-    separator: `\n\n${CARD_DIVIDER}\n\n`,
+    itemStrings: lines,
+    separator: '\n',
     page,
     pageSize,
     lang,
@@ -442,14 +474,14 @@ export function formatTodayEvents(
 }
 
 /**
- * Formats the 7-day upcoming events schedule grouped by day in HTML.
- * Skips days with no events and paginates automatically if > 4096 chars.
+ * Formats the 7-day upcoming events schedule grouped by underlined day headings in HTML.
+ * Uses compact clickable lines and paginates automatically if > 4096 chars.
  * Returns { text, totalPages, totalCount, pageEvents, startIdx }
  */
 export function formatWeekEvents(
   events,
   page = 1,
-  pageSize = 8,
+  pageSize = 25,
   lang = 'en',
   referenceSec = nowSec(),
   linkOpts = undefined
@@ -495,27 +527,21 @@ export function formatWeekEvents(
     return `${c.year}-${c.month}-${c.date}`;
   }
 
-  // Build per-event strings, attaching the bold day header to the first event of each day
+  // Build per-event compact lines, attaching an underlined day header to the first event of each day
   // so pagination never splits a day's events awkwardly without a heading.
   const itemStrings = [];
   let lastDayKey = null;
-  sorted.forEach((ev, idx) => {
+  sorted.forEach((ev) => {
     const startSec = ev.start_datetime ?? ev.startDatetime ?? 0;
     const dayKey = getDayKey(startSec);
-    const card = formatEventCard(ev, {
-      referenceSec,
-      showDate: false,
-      showStatus: true,
-      index: idx + 1,
-      lang,
-      linkOpts,
-    });
+    const line = formatCompactEventLine(ev, { referenceSec, lang, linkOpts });
     if (dayKey !== lastDayKey) {
-      const heading = `📆 <b>${escapeHtml(getDayHeading(startSec))}</b>`;
-      itemStrings.push(`${heading}\n\n${card}`);
+      const heading = `<u><b>${escapeHtml(getDayHeading(startSec))}</b></u>`;
+      const prefix = itemStrings.length === 0 ? '' : '\n';
+      itemStrings.push(`${prefix}${heading}\n${line}`);
       lastDayKey = dayKey;
     } else {
-      itemStrings.push(card);
+      itemStrings.push(line);
     }
   });
 
@@ -523,7 +549,7 @@ export function formatWeekEvents(
     header,
     items: sorted,
     itemStrings,
-    separator: `\n\n${CARD_DIVIDER}\n\n`,
+    separator: '\n',
     page,
     pageSize,
     lang,

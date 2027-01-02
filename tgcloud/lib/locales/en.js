@@ -98,11 +98,11 @@ export default {
   'events.today_empty': ({ dateLabel }) =>
     `📅 <b>Today · ${dateLabel}</b>\n\nNo events scheduled for today.\n💡 Try /week to see upcoming events or /events to browse by category.`,
   'events.today_header': ({ dateLabel, count }) =>
-    `📅 <b>Today · ${dateLabel} · ${count} event${count === 1 ? '' : 's'}</b>\n\n`,
+    `📅 <b>[${dateLabel}] Today's Events (${count})</b>\n<i>Tap any event below to jump to its post 👇</i>\n\n`,
   'events.week_empty':
     '🗓️ <b>This Week at AASTU</b>\n\nNo events scheduled for the next 7 days yet.\n💡 Check back soon or browse by /events!',
   'events.week_header': ({ rangeLabel, count }) =>
-    `🗓️ <b>This Week · ${rangeLabel} · ${count} event${count === 1 ? '' : 's'}</b>\n\n`,
+    `🗓️ <b>[${rangeLabel}] Upcoming Events (${count})</b>\n<i>Tap any event below to jump to its post 👇</i>\n\n`,
   'events.category_picker_prompt':
     '🏷️ *Browse Events by Category*\n\nSelect a category below to explore campus activities:',
   'events.category_empty': ({ categoryName, emoji }) =>
