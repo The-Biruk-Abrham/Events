@@ -209,10 +209,9 @@ describe('Program Types, Online Events, Deadlines & Channel Link Buttons', () =>
       deadline_datetime: weekEnd + 86400,
     };
 
-    // Today / week formatters render event cards & deadlines
+    // Today / week formatters render compact clickable lines with time hint & online badge
     const todayRes = formatTodayEvents([evToday], 1, 5, 'en', refSec);
-    assert.match(todayRes.text, /Register by/);
-    assert.match(todayRes.text, /🌐 Online/);
+    assert.match(todayRes.text, /- Today Event · 3:00 PM 🌐/);
 
     const weekRes = formatWeekEvents([evToday], 1, 8, 'en', refSec);
     assert.match(weekRes.text, /Today Event/);
