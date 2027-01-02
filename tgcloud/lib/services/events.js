@@ -348,12 +348,25 @@ export async function updateEventFields(actorId, eventId, fields = {}) {
   }
 
   const numericId = Number(eventId);
+  const existing = await getEventById(numericId);
   const allowedFields = {};
 
   if (fields.title !== undefined) allowedFields.title = String(fields.title).trim();
   if (fields.programType !== undefined) allowedFields.programType = String(fields.programType).trim();
   if (fields.location !== undefined) allowedFields.location = String(fields.location).trim();
-  if (fields.startDatetime !== undefined) allowedFields.startDatetime = Number(fields.startDatetime);
+  if (fields.startDatetime !== undefined) {
+    const newStart = Number(fields.startDatetime);
+    allowedFields.startDatetime = newStart;
+    if (fields.endDatetime === undefined && existing && existing.endDatetime) {
+      const prevStart = existing.startDatetime ?? existing.start_datetime;
+      const prevEnd = existing.endDatetime ?? existing.end_datetime;
+      if (prevStart && prevEnd > prevStart) {
+        allowedFields.endDatetime = newStart + (prevEnd - prevStart);
+      } else if (prevEnd <= newStart) {
+        allowedFields.endDatetime = null;
+      }
+    }
+  }
   if (fields.endDatetime !== undefined) allowedFields.endDatetime = fields.endDatetime ? Number(fields.endDatetime) : null;
   if (fields.deadlineDatetime !== undefined) allowedFields.deadlineDatetime = fields.deadlineDatetime ? Number(fields.deadlineDatetime) : null;
   if (fields.isOnline !== undefined) allowedFields.isOnline = Boolean(fields.isOnline);
@@ -595,6 +608,15 @@ export async function approveRepEdit(actorId, eventId) {
   }
 
   const updates = { ...pendingEdit.fields };
+  if (updates.startDatetime !== undefined && updates.endDatetime === undefined && existing.endDatetime) {
+    const prevStart = existing.startDatetime ?? existing.start_datetime;
+    const prevEnd = existing.endDatetime ?? existing.end_datetime;
+    if (prevStart && prevEnd > prevStart) {
+      updates.endDatetime = Number(updates.startDatetime) + (prevEnd - prevStart);
+    } else if (prevEnd <= Number(updates.startDatetime)) {
+      updates.endDatetime = null;
+    }
+  }
   delete raw.pending_edit;
   updates.rawContent = raw;
 

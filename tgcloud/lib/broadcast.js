@@ -9,25 +9,38 @@ import {
   ADD_LINK_BUTTON_TO_CHANNEL_POST,
 } from './config.js';
 import { t } from './i18n.js';
+import { resolveBotUsername } from './links.js';
 
 /**
- * Builds the optional inline URL button for a channel post.
- * Returns undefined when flag is off or link_url is missing.
+ * Builds the optional inline URL button(s) for a channel post:
+ * - External link button (when addButton is true and link_url is present)
+ * - Deep-link "🔔 Notify Me" button (when botUsername and event.id are present)
+ * Returns undefined when no buttons apply.
  */
 export function buildChannelLinkReplyMarkup(event, {
   addButton = ADD_LINK_BUTTON_TO_CHANNEL_POST,
+  botUsername = '',
   lang = 'en',
 } = {}) {
-  if (!addButton) return undefined;
+  const row = [];
   const linkUrl = (event?.linkUrl ?? event?.link_url ?? '').trim();
-  if (!linkUrl) return undefined;
-  const kind = event?.linkKind ?? event?.link_kind ?? 'info';
-  const validKind = ['join', 'register', 'apply', 'info'].includes(kind) ? kind : 'info';
-  return {
-    inline_keyboard: [
-      [{ text: t(`link.btn.${validKind}`, lang), url: linkUrl }],
-    ],
-  };
+  if (addButton && linkUrl) {
+    const kind = event?.linkKind ?? event?.link_kind ?? 'info';
+    const validKind = ['join', 'register', 'apply', 'info'].includes(kind) ? kind : 'info';
+    row.push({ text: t(`link.btn.${validKind}`, lang), url: linkUrl });
+  }
+
+  const cleanBot = String(botUsername || '').trim().replace(/^@/, '');
+  const hasRemindableTime = Boolean(event?.startDatetime ?? event?.start_datetime ?? event?.deadlineDatetime ?? event?.deadline_datetime);
+  if (cleanBot && event?.id && hasRemindableTime) {
+    row.push({
+      text: t('events.notify_me_btn', lang),
+      url: `https://t.me/${cleanBot}?start=rem_${event.id}`,
+    });
+  }
+
+  if (row.length === 0) return undefined;
+  return { inline_keyboard: [row] };
 }
 
 /**
@@ -118,8 +131,10 @@ export async function broadcastEventToChannel({ api, event, channelId }) {
     throw new Error('Public channel ID (CHANNEL_ID) is not configured.');
   }
 
+  const botUsername = await resolveBotUsername(api);
+
   async function sendWithMode(useMarkdown) {
-    const payload = prepareBroadcastPayload(event, useMarkdown);
+    const payload = prepareBroadcastPayload(event, useMarkdown, { botUsername });
     const parseMode = useMarkdown ? 'Markdown' : undefined;
 
     if (payload.isMedia) {
@@ -224,7 +239,8 @@ export async function updateChannelMessageInPlace({ api, event, channelId, messa
   const raw = event.raw_content || event.rawContent || {};
   const isMedia = ['photo', 'video', 'document', 'animation'].includes(raw.media_type) && (raw.file_ids || []).length > 0;
   const postText = formatChannelPost(event);
-  const linkMarkup = buildChannelLinkReplyMarkup(event) || { inline_keyboard: [] };
+  const botUsername = await resolveBotUsername(api);
+  const linkMarkup = buildChannelLinkReplyMarkup(event, { botUsername }) || { inline_keyboard: [] };
 
   try {
     if (isMedia) {

@@ -56,7 +56,11 @@ export async function runDailyDigest({ api, channelId, force = false, referenceS
   }
 
   const linkOpts = await resolveChannelLinkOpts(api);
-  const { text: bodyHtml, pageEvents, startIdx } = formatTodayEvents(todayEvents, 1, 8, 'en', referenceSec, linkOpts);
+  const { text: rawBodyHtml, pageEvents, startIdx, totalCount } = formatTodayEvents(todayEvents, 1, 8, 'en', referenceSec, linkOpts);
+  const remaining = totalCount - pageEvents.length;
+  const bodyHtml = remaining > 0
+    ? `${rawBodyHtml}\n\n<i>…plus ${remaining} more — open /today in the bot to see all.</i>`
+    : rawBodyHtml;
 
   let channelSent = false;
   if (isConfigured(channelId)) {
@@ -69,9 +73,11 @@ export async function runDailyDigest({ api, channelId, force = false, referenceS
     text: `🔍 #${startIdx + idx + 1}`,
     callback_data: `ev:v:${ev.id}`,
   }));
-  const subKb = detailButtons.length > 0
-    ? { inline_keyboard: [detailButtons, [{ text: t('common.main_menu', 'en'), callback_data: 'btn:main_menu' }]] }
-    : { inline_keyboard: [[{ text: t('common.main_menu', 'en'), callback_data: 'btn:main_menu' }]] };
+  const subRows = [];
+  if (detailButtons.length > 0) subRows.push(detailButtons);
+  if (remaining > 0) subRows.push([{ text: '☀️ View All Today', callback_data: 'btn:today' }]);
+  subRows.push([{ text: t('common.main_menu', 'en'), callback_data: 'btn:main_menu' }]);
+  const subKb = { inline_keyboard: subRows };
 
   let dmSent = 0;
   for (const s of subs) {
@@ -98,7 +104,11 @@ export async function runWeeklyDigest({ api, channelId, force = false, reference
   }
 
   const linkOpts = await resolveChannelLinkOpts(api);
-  const { text: bodyHtml, pageEvents, startIdx } = formatWeekEvents(weekEvents, 1, 10, 'en', referenceSec, linkOpts);
+  const { text: rawBodyHtml, pageEvents, startIdx, totalCount } = formatWeekEvents(weekEvents, 1, 10, 'en', referenceSec, linkOpts);
+  const remaining = totalCount - pageEvents.length;
+  const bodyHtml = remaining > 0
+    ? `${rawBodyHtml}\n\n<i>…plus ${remaining} more — open /week in the bot to see all.</i>`
+    : rawBodyHtml;
 
   let channelSent = false;
   if (isConfigured(channelId)) {
@@ -111,9 +121,11 @@ export async function runWeeklyDigest({ api, channelId, force = false, reference
     text: `🔍 #${startIdx + idx + 1}`,
     callback_data: `ev:v:${ev.id}`,
   }));
-  const subKb = detailButtons.length > 0
-    ? { inline_keyboard: [detailButtons, [{ text: t('common.main_menu', 'en'), callback_data: 'btn:main_menu' }]] }
-    : { inline_keyboard: [[{ text: t('common.main_menu', 'en'), callback_data: 'btn:main_menu' }]] };
+  const subRows = [];
+  if (detailButtons.length > 0) subRows.push(detailButtons);
+  if (remaining > 0) subRows.push([{ text: '🗓️ View Full Week', callback_data: 'btn:week' }]);
+  subRows.push([{ text: t('common.main_menu', 'en'), callback_data: 'btn:main_menu' }]);
+  const subKb = { inline_keyboard: subRows };
 
   let dmSent = 0;
   for (const s of subs) {

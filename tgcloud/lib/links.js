@@ -4,6 +4,26 @@
 import { CHANNEL_ID, CHANNEL_USERNAME, isConfigured } from './config.js';
 
 let cachedChannelUsername = undefined;
+let cachedBotUsername = undefined;
+
+/**
+ * Resolves the bot's @username via api.getMe (cached per isolate) for channel deep-links.
+ */
+export async function resolveBotUsername(api) {
+  if (cachedBotUsername !== undefined) {
+    return cachedBotUsername || '';
+  }
+  if (api && typeof api.getMe === 'function') {
+    try {
+      const me = await api.getMe();
+      cachedBotUsername = me?.username ? String(me.username).trim().replace(/^@/, '') : null;
+      return cachedBotUsername || '';
+    } catch (err) {
+      cachedBotUsername = null;
+    }
+  }
+  return '';
+}
 
 /**
  * Resolves channel link options, auto-fetching the public @username via api.getChat
@@ -40,6 +60,10 @@ export async function resolveChannelLinkOpts(api, {
 
 export function resetChannelUsernameCache() {
   cachedChannelUsername = undefined;
+}
+
+export function resetBotUsernameCache() {
+  cachedBotUsername = undefined;
 }
 
 /**

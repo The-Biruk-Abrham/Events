@@ -85,6 +85,7 @@ import {
   toggleSubscriber,
   hasEventReminder,
   toggleEventReminder,
+  rescheduleRemindersForEvent,
 } from './services/notifications.js';
 import {
   runDailyDigest,
@@ -295,6 +296,9 @@ async function submitAdminEditUpdates(userId, eventId, fieldName, updates, { edi
         messageId: updatedEvent.channelMessageId,
         extraMessageId: raw.channel_extra_message_id,
       });
+    }
+    if (updates.startDatetime !== undefined || updates.deadlineDatetime !== undefined) {
+      try { await rescheduleRemindersForEvent(updatedEvent); } catch (e) {}
     }
     try { await notifyEventWatchers({ api, event: updatedEvent, previousEvent: prevEvent, kind: 'updated' }); } catch (e) {}
 
@@ -3429,6 +3433,7 @@ export async function handleCallbackQueryUpdate(query, ctx) {
             extraMessageId: rawUp.channel_extra_message_id,
           });
         }
+        try { await rescheduleRemindersForEvent(updated); } catch (e) {}
         try { await notifyEventWatchers({ api, event: updated, previousEvent: prevEvent, kind: 'updated' }); } catch (e) {}
         const adminName = user.first_name || user.username || String(userId);
         await safeEditQueryMessage(

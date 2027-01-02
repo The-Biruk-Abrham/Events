@@ -1098,4 +1098,80 @@ describe('Router & Service Bug Fixes (Fake SDK)', () => {
     await handleCallbackQueryUpdate(makeQuery(ADMIN_ID, `dp:min:00:${admNonce}`), {});
     assert.ok(state.tables.events.find((e) => e.id === 2).startDatetime > now);
   });
+
+  it('20. Reschedules reminders, preserves duration on start edit, handles >8 digest overflow, and attaches channel Notify Me deep-link', async () => {
+    const ADMIN_ID = 8888;
+    const now = Math.floor(Date.now() / 1000);
+    state.tables.admins.push({ telegramId: ADMIN_ID, name: 'Mod Alice', permissionLevel: 'moderator', isActive: true });
+
+    // 1) Duration preservation & reminder rescheduling on startDatetime edit
+    const start1 = now + 7200;
+    const end1 = start1 + 5400; // 1.5h duration
+    state.tables.events.push({
+      id: 50,
+      title: 'Duration Event',
+      programType: 'event',
+      status: 'approved',
+      clubId: 1,
+      startDatetime: start1,
+      endDatetime: end1,
+      rawContent: { submitter_telegram_id: 5001, caption: '' },
+    });
+    state.tables.event_reminders.push({
+      id: 1,
+      eventId: 50,
+      userId: 9991,
+      remindAt: start1 - 3600,
+      sentAt: null,
+      createdAt: now,
+    });
+
+    const newStart = now + 86400;
+    const { updateEventFields } = await import('../tgcloud/lib/services/events.js');
+    const { rescheduleRemindersForEvent } = await import('../tgcloud/lib/services/notifications.js');
+    const updated = await updateEventFields(ADMIN_ID, 50, { startDatetime: newStart });
+    assert.equal(updated.endDatetime, newStart + 5400);
+
+    await rescheduleRemindersForEvent(updated, now);
+    assert.equal(state.tables.event_reminders[0].remindAt, newStart - 3600);
+
+    // 2) Channel post attaches Notify Me deep-link button via api.getMe
+    const { broadcastEventToChannel } = await import('../tgcloud/lib/broadcast.js');
+    const { resetBotUsernameCache } = await import('../tgcloud/lib/links.js');
+    resetBotUsernameCache();
+    const fakeApi = {
+      getMe: async () => ({ username: 'AASTU_Events_Bot' }),
+      sendMessage: async (p) => { state.apiCalls.push({ method: 'sendMessage', params: p }); return { message_id: 999 }; },
+    };
+    state.apiCalls.length = 0;
+    await broadcastEventToChannel({
+      api: fakeApi,
+      channelId: -100123456,
+      event: { id: 50, title: 'Duration Event', startDatetime: newStart, linkUrl: 'https://forms.gle/test', linkKind: 'register', rawContent: {} },
+    });
+    const sent = state.apiCalls.find((c) => c.method === 'sendMessage');
+    const btns = sent.params.reply_markup.inline_keyboard[0];
+    assert.equal(btns.length, 2);
+    assert.equal(btns[1].url, 'https://t.me/AASTU_Events_Bot?start=rem_50');
+
+    // 3) Digest overflow (>8 events today) adds "...plus N more"
+    const { getTodayRange } = await import('../tgcloud/lib/time.js');
+    const { runDailyDigest } = await import('../tgcloud/lib/digest.js');
+    const { start: todayStart } = getTodayRange(now);
+    for (let i = 0; i < 10; i++) {
+      state.tables.events.push({
+        id: 100 + i,
+        title: `Overflow Event ${i + 1}`,
+        programType: 'event',
+        status: 'approved',
+        clubId: 1,
+        startDatetime: todayStart + (10 + i) * 1800,
+        rawContent: {},
+      });
+    }
+    state.apiCalls.length = 0;
+    await runDailyDigest({ api: fakeApi, channelId: -100123456, force: true, referenceSec: todayStart + 3600 });
+    const digMsg = state.apiCalls.find((c) => c.method === 'sendMessage' && c.params.chat_id === -100123456);
+    assert.match(digMsg.params.text, /plus 2 more/i);
+  });
 });

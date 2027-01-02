@@ -181,3 +181,25 @@ export async function markDigestSent(digestKey, referenceSec = nowSec()) {
     })
     .run();
 }
+
+/**
+ * Recalculates remind_at for all unsent reminders of an event when its time or deadline changes.
+ */
+export async function rescheduleRemindersForEvent(ev, referenceSec = nowSec()) {
+  if (!ev || !ev.id) return 0;
+  const newRemindAt = computeReminderTime(ev, referenceSec);
+  if (!newRemindAt) return 0;
+
+  const rows = await db.select()
+    .from(eventReminders)
+    .where(and(eq(eventReminders.eventId, Number(ev.id)), isNull(eventReminders.sentAt)))
+    .all();
+
+  for (const r of rows) {
+    await db.update(eventReminders)
+      .set({ remindAt: newRemindAt })
+      .where(eq(eventReminders.id, r.id))
+      .run();
+  }
+  return rows.length;
+}
