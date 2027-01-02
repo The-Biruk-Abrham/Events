@@ -92,6 +92,27 @@ describe('Formatters and Localization', () => {
     );
   });
 
+  it('retries resolveBotUsername after transient api.getMe error instead of caching null', async () => {
+    const { resolveBotUsername, resetBotUsernameCache } = await import('../tgcloud/lib/links.js');
+    resetBotUsernameCache();
+    let calls = 0;
+    const flakyApi = {
+      getMe: async () => {
+        calls++;
+        if (calls === 1) throw new Error('Network timeout');
+        return { username: '@AASTU_Events_Bot' };
+      },
+    };
+    const first = await resolveBotUsername(flakyApi);
+    assert.equal(first, '');
+    const second = await resolveBotUsername(flakyApi);
+    assert.equal(second, 'AASTU_Events_Bot');
+    const third = await resolveBotUsername(flakyApi);
+    assert.equal(third, 'AASTU_Events_Bot');
+    assert.equal(calls, 2, 'Should retry after failure and cache once resolved');
+    resetBotUsernameCache();
+  });
+
   it('auto-resolves public channel username via api.getChat when CHANNEL_USERNAME is empty', async () => {
     resetChannelUsernameCache();
     let calls = 0;
