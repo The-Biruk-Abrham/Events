@@ -145,7 +145,15 @@ import {
   updateChannelMessageInPlace,
   deleteChannelMessages,
 } from './broadcast.js';
-import { buildChannelPostUrl, resolveChannelLinkOpts } from './links.js';
+import { buildChannelPostUrl, resolveChannelLinkOpts, resolveBotUsername } from './links.js';
+
+async function resolveCompactLinkOpts(apiClient) {
+  const [channelOpts, botUsername] = await Promise.all([
+    resolveChannelLinkOpts(apiClient),
+    resolveBotUsername(apiClient),
+  ]);
+  return { ...channelOpts, botUsername };
+}
 import { runSeed } from './seed.js';
 import {
   nowSec,
@@ -1029,8 +1037,8 @@ export async function handleMessageUpdate(message, ctx) {
   // 6. Today Command
   if (text === '/today') {
     const todayEvents = await getEvents({ status: 'approved', range: 'today' });
-    const linkOpts = await resolveChannelLinkOpts(api);
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, 1, 5, 'en', nowSec(), linkOpts);
+    const linkOpts = await resolveCompactLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, 1, 20, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -1052,8 +1060,8 @@ export async function handleMessageUpdate(message, ctx) {
   // 7. Week Command
   if (text === '/week') {
     const weekEvents = await getEvents({ status: 'approved', range: 'week' });
-    const linkOpts = await resolveChannelLinkOpts(api);
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, 1, 8, 'en', nowSec(), linkOpts);
+    const linkOpts = await resolveCompactLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, 1, 25, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -2188,8 +2196,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
   if (data === 'btn:today') {
     await ack();
     const todayEvents = await getEvents({ status: 'approved', range: 'today' });
-    const linkOpts = await resolveChannelLinkOpts(api);
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, 1, 5, 'en', nowSec(), linkOpts);
+    const linkOpts = await resolveCompactLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, 1, 20, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -2206,8 +2214,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     await ack();
     const targetPage = parseInt(data.split(':')[2], 10) || 1;
     const todayEvents = await getEvents({ status: 'approved', range: 'today' });
-    const linkOpts = await resolveChannelLinkOpts(api);
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, targetPage, 5, 'en', nowSec(), linkOpts);
+    const linkOpts = await resolveCompactLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatTodayEvents(todayEvents, targetPage, 20, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: targetPage,
       totalPages,
@@ -2223,8 +2231,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
   if (data === 'btn:week') {
     await ack();
     const weekEvents = await getEvents({ status: 'approved', range: 'week' });
-    const linkOpts = await resolveChannelLinkOpts(api);
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, 1, 8, 'en', nowSec(), linkOpts);
+    const linkOpts = await resolveCompactLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, 1, 25, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: 1,
       totalPages,
@@ -2241,8 +2249,8 @@ export async function handleCallbackQueryUpdate(query, ctx) {
     await ack();
     const targetPage = parseInt(data.split(':')[2], 10) || 1;
     const weekEvents = await getEvents({ status: 'approved', range: 'week' });
-    const linkOpts = await resolveChannelLinkOpts(api);
-    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, targetPage, 8, 'en', nowSec(), linkOpts);
+    const linkOpts = await resolveCompactLinkOpts(api);
+    const { text: formatted, totalPages, pageEvents, startIdx } = formatWeekEvents(weekEvents, targetPage, 25, 'en', nowSec(), linkOpts);
     const kb = buildPaginationKeyboard({
       currentPage: targetPage,
       totalPages,
