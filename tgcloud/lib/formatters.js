@@ -406,8 +406,7 @@ export function formatCompactEventLine(
   { referenceSec = nowSec(), linkOpts = undefined } = {}
 ) {
   const title = escapeHtml(ev.title || 'Untitled Event');
-  const channelMsgId = ev.channelMessageId || ev.channel_message_id;
-  let postUrl = buildChannelPostUrl(channelMsgId, linkOpts);
+  let postUrl = buildChannelPostUrl(ev, linkOpts);
   if (!postUrl && linkOpts?.botUsername && ev.id) {
     const cleanBot = String(linkOpts.botUsername).trim().replace(/^@/, '');
     if (cleanBot) {
