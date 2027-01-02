@@ -1,7 +1,7 @@
 // lib/links.js
 // Builds Telegram channel post URLs for public and private channels.
 
-import { CHANNEL_ID, CHANNEL_USERNAME, isConfigured } from './config.js';
+import { CHANNEL_ID, CHANNEL_USERNAME, BOT_USERNAME, isConfigured } from './config.js';
 
 let cachedChannelUsername = undefined;
 let cachedBotUsername = undefined;
@@ -9,8 +9,13 @@ let cachedBotUsername = undefined;
 /**
  * Resolves the bot's @username via api.getMe (cached per isolate) for channel deep-links.
  */
-export async function resolveBotUsername(api) {
+export async function resolveBotUsername(api, fallbackUsername = BOT_USERNAME) {
   if (cachedBotUsername) {
+    return cachedBotUsername;
+  }
+  const cleanFallback = String(fallbackUsername || '').trim().replace(/^@/, '');
+  if (cleanFallback && isConfigured(cleanFallback)) {
+    cachedBotUsername = cleanFallback;
     return cachedBotUsername;
   }
   if (api && typeof api.getMe === 'function') {

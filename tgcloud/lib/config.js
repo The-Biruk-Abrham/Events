@@ -8,6 +8,8 @@ export const CHANNEL_ID = -1004211514766; // PLACEHOLDER: Replace with channel u
 // Public Telegram channel username WITHOUT '@' (leave as '' if the channel is private).
 // Used by lib/links.js to build "Read more" links to channel posts.
 export const CHANNEL_USERNAME = '';
+// Optional bot username WITHOUT '@' as a fallback when api.getMe() is unavailable.
+export const BOT_USERNAME = '';
 
 // Attach an inline URL button (e.g. "🔗 Join online", "📝 Register") to channel posts when link_url is set.
 export const ADD_LINK_BUTTON_TO_CHANNEL_POST = true;

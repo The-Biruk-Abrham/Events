@@ -342,7 +342,9 @@ export default {
   'events.notify_me_btn': '🔔 Notify Me',
   'events.notify_set_btn': '🔕 Reminder Set (Tap to Cancel)',
   'events.notify_added': '🔔 Reminder set! We will notify you before it starts (and if anything changes).',
+  'events.notify_added_imminent': '🔔 Reminder set! Since this starts very soon, your reminder will arrive shortly.',
   'events.notify_removed': '🔕 Reminder removed.',
+  'broadcast.album_actions': '👇 Quick actions &amp; reminders:',
   'digest.settings_text': ({ dailyOn, weeklyOn }) =>
     `🔔 *Notification & Digest Settings*\n\n` +
     `• *Daily Today's Events (2:00 LT / 8:00 AM):* ${dailyOn ? '✅ ON' : '❌ OFF'}\n` +

@@ -147,7 +147,8 @@ export async function broadcastEventToChannel({ api, event, channelId }) {
       };
 
       const fileIds = Array.isArray(payload.fileIds) ? payload.fileIds : [payload.fileId];
-      if (fileIds.length > 1 && ['photo', 'video'].includes(payload.mediaType)) {
+      const isAlbum = fileIds.length > 1 && ['photo', 'video'].includes(payload.mediaType);
+      if (isAlbum) {
         const media = fileIds.slice(0, 10).map((fid, idx) => ({
           type: payload.mediaType,
           media: fid,
@@ -178,10 +179,24 @@ export async function broadcastEventToChannel({ api, event, channelId }) {
             reply_to_message_id: sentMsg.message_id,
             parse_mode: parseMode,
             link_preview_options: { is_disabled: true },
+            ...(isAlbum && payload.replyMarkup ? { reply_markup: payload.replyMarkup } : {}),
           });
           extraMsgId = extra.message_id;
         } catch (e) {
           console.warn('[broadcast] Failed to send reply follow-up message:', e);
+        }
+      } else if (isAlbum && payload.replyMarkup) {
+        try {
+          const extra = await api.sendMessage({
+            chat_id: channelId,
+            text: t('broadcast.album_actions', 'en'),
+            reply_to_message_id: sentMsg.message_id,
+            parse_mode: 'HTML',
+            reply_markup: payload.replyMarkup,
+          });
+          extraMsgId = extra.message_id;
+        } catch (e) {
+          console.warn('[broadcast] Failed to send album action buttons reply:', e);
         }
       }
 

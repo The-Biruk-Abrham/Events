@@ -142,7 +142,7 @@ export async function toggleEventReminder(userId, eventId, referenceSec = nowSec
     })
     .run();
 
-  return { active: true, remindAt };
+  return { active: true, remindAt, isImminent: remindAt <= referenceSec };
 }
 
 export async function getDueReminders(referenceSec = nowSec()) {
