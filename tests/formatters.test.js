@@ -111,6 +111,10 @@ describe('Formatters and Localization', () => {
     assert.equal(third, 'AASTU_Events_Bot');
     assert.equal(calls, 2, 'Should retry after failure and cache once resolved');
     resetBotUsernameCache();
+
+    const fallback = await resolveBotUsername(null, '@FallbackEventsBot');
+    assert.equal(fallback, 'FallbackEventsBot');
+    resetBotUsernameCache();
   });
 
   it('auto-resolves public channel username via api.getChat when CHANNEL_USERNAME is empty', async () => {
